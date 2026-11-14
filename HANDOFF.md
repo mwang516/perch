@@ -73,6 +73,7 @@ npm --prefix dashboard run dev                    # dashboard dev server on http
 npm --prefix dashboard run build                  # build the dashboard so the API serves it on :8765
 .venv/bin/python fake.py                          # synthetic week into fake.db (used only when perch.db is absent)
 alwayson/install.sh                               # menu bar app + start at login (stop desk.py first)
+alwayson/restart.sh                               # restart the menu bar app after changing code, config or the icon
 .venv/bin/python gestures.py --download           # fetch the gesture model; then `gestures.py` to try it
 ```
 

@@ -5,6 +5,7 @@ its own name and start it at login. For a quick look without installing: `python
 terminal that already has camera permission.
 """
 
+import signal
 import subprocess
 import sys
 import webbrowser
@@ -17,11 +18,29 @@ from desk import Agent
 
 DASHBOARD_URL = f"http://localhost:{config.DASHBOARD_PORT}"
 ICONS = {"computer": "💻", "gaming": "🎮", "other": "☕", "away": "🚪", "unknown": "❔"}
+# Drop a PNG here to replace the bird emoji. It is scaled to menu bar size.
+ICON_PATH = config.BASE_DIR / "assets" / "menubar.png"
+
+
+def is_silhouette(path) -> bool:
+    """A single-colour shape on a transparent background can be a template image, which macOS recolours
+    to suit a light or dark menu bar. A full-colour picture is shown as it is."""
+    from PIL import Image
+
+    img = Image.open(path).convert("RGBA").resize((32, 32))
+    solid = [(r, g, b) for r, g, b, a in img.getdata() if a > 128]
+    if not solid or len(solid) == 32 * 32:
+        return False
+    return all(max(px) - min(px) < 40 and max(px) < 110 for px in solid)
 
 
 class PerchApp(rumps.App):
     def __init__(self):
-        super().__init__("Perch", title="🐦", quit_button=None)
+        self.has_icon = ICON_PATH.exists()
+        if self.has_icon:
+            super().__init__("Perch", icon=str(ICON_PATH), template=is_silhouette(ICON_PATH), quit_button=None)
+        else:
+            super().__init__("Perch", title="🐦", quit_button=None)
         self.agent = Agent()
         self.end_reason = "quit"
         self.status_item = rumps.MenuItem("Starting…")
@@ -40,10 +59,17 @@ class PerchApp(rumps.App):
             [sys.executable, "-m", "uvicorn", "api:app", "--port", str(config.DASHBOARD_PORT)],
             cwd=config.BASE_DIR, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
+        # A restart (alwayson/restart.sh) or logout sends SIGTERM. Python only notices it on the next tick,
+        # where the app leaves through quit() so the session is closed cleanly.
+        self.stop_requested = False
+        signal.signal(signal.SIGTERM, lambda *_: setattr(self, "stop_requested", True))
         self.timer = rumps.Timer(self.tick, config.TICK_S)
         self.timer.start()
 
     def tick(self, _) -> None:
+        if self.stop_requested:
+            self.quit(None)
+            return
         try:
             self.agent.tick()
         except Exception as e:
@@ -57,7 +83,11 @@ class PerchApp(rumps.App):
         if self.status_item.title != status:
             self.status_item.title = status
         mode = self.agent.live_mode.state.mode
-        title = "⏸" if self.agent.paused else ICONS.get(mode, "🐦") if self.agent.connected else "🐦"
+        if self.has_icon:
+            # The picture is the icon; the mode sits beside it as a small emoji, nothing while waiting.
+            title = "⏸" if self.agent.paused else ICONS.get(mode) if self.agent.connected else None
+        else:
+            title = "⏸" if self.agent.paused else ICONS.get(mode, "🐦") if self.agent.connected else "🐦"
         if self.title != title:
             self.title = title
 
