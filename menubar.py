@@ -5,6 +5,7 @@ its own name and start it at login. For a quick look without installing: `python
 terminal that already has camera permission.
 """
 
+import os
 import signal
 import subprocess
 import sys
@@ -17,6 +18,7 @@ import config
 from desk import Agent
 
 DASHBOARD_URL = f"http://localhost:{config.DASHBOARD_PORT}"
+LAUNCHD_LABEL = "com.perch.agent"
 ICONS = {"computer": "💻", "gaming": "🎮", "other": "☕", "away": "🚪", "unknown": "❔"}
 # Drop a PNG here to replace the bird emoji. It is scaled to menu bar size.
 ICON_PATH = config.BASE_DIR / "assets" / "menubar.png"
@@ -51,6 +53,7 @@ class PerchApp(rumps.App):
             self.pause_item,
             rumps.MenuItem("Open dashboard", callback=lambda _: webbrowser.open(DASHBOARD_URL)),
             None,
+            rumps.MenuItem("Restart Perch", callback=self.restart),
             rumps.MenuItem("Quit Perch", callback=self.quit),
         ]
         # The dashboard API as a child process, so one app gives both. If the port is taken (a dev server
@@ -98,6 +101,21 @@ class PerchApp(rumps.App):
         else:
             self.agent.pause()
             sender.title = "Resume tracking"
+
+    def restart(self, _) -> None:
+        """Picks up code, config and icon changes. Installed: alwayson/restart.sh rebuilds the dashboard and
+        has launchd restart the app, which arrives here as SIGTERM. Run by hand: start over in place."""
+        installed = subprocess.run(["launchctl", "print", f"gui/{os.getuid()}/{LAUNCHD_LABEL}"],
+                                   capture_output=True).returncode == 0
+        if installed:
+            subprocess.Popen(["/bin/zsh", str(config.BASE_DIR / "alwayson" / "restart.sh")], start_new_session=True,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return
+        self.timer.stop()
+        self.agent.close("quit")
+        self.api.terminate()
+        self.api.wait(timeout=5)
+        os.execv(sys.executable, [sys.executable, str(config.BASE_DIR / "menubar.py")])
 
     def quit(self, _) -> None:
         self.timer.stop()

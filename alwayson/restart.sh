@@ -8,6 +8,8 @@ if ! launchctl print "gui/$UID/$LABEL" >/dev/null 2>&1; then
   echo "Perch isn't installed. Run alwayson/install.sh first." >&2
   exit 1
 fi
-npm --prefix "$PROJECT/dashboard" run build --silent
+# From the menu bar this runs with launchd's bare PATH, which doesn't include Homebrew's npm.
+export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+npm --prefix "$PROJECT/dashboard" run build --silent || echo "dashboard build failed; restarting with the previous build" >&2
 launchctl kickstart -k "gui/$UID/$LABEL"
 echo "Perch restarted."
