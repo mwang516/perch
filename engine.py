@@ -37,6 +37,8 @@ class Params:
     tablet_cutoff: float = 0.5
     controllers_cutoff: float = 0.5
     camera_cutoff: float = 0.5
+    # An "other" or "nobody" answer this sure overrides Mac input older than recent_input_s. Above 1 turns it off.
+    camera_override: float = 0.9
     reset_gap_s: float = 120.0  # a longer gap between observations resets the smoothed scores
     stale_s: float = 90.0  # this long with no usable evidence (failed Jev calls) means unknown
 
@@ -96,12 +98,19 @@ def fuse(obs: dict, p: Params = Params()) -> Fused:
         return Fused({"gaming": 1.0}, None, "tablet")
     if present and n["controllers_out"] >= p.controllers_cutoff:
         return Fused({"gaming": 1.0}, None, "controllers")
+    # A confident camera beats input that isn't fresh: one mouse nudge shouldn't hide a phone in both hands,
+    # or an empty chair, for the next minute. Input within recent_input_s still wins.
+    a = obs["activity"]
+    if p.recent_input_s <= idle < p.active_input_s:
+        if not present and a["nobody"] >= p.camera_override:
+            return Fused({"away": 1.0}, None, "camera_away")
+        if present and a["other"] >= p.camera_override:
+            return Fused({"other": 1.0}, None, "camera_other")
     if idle < p.active_input_s:
         mode = os_mode(obs)
         return Fused({mode: 1.0}, is_coding(obs) if mode == "computer" else None, "os")
 
     # Idle Mac, someone in the chair: the camera decides. "nobody" can't mean away here, so it counts as other.
-    a = obs["activity"]
     scores = {"computer": a["computer"], "gaming": a["gaming"], "other": a["other"] + a["nobody"]}
     return Fused(scores, None, "camera")
 

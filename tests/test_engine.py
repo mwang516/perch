@@ -51,13 +51,32 @@ def test_tablet_gaming_overrides_a_frontmost_app():
 
 def test_away_needs_empty_chair_and_idle_mac():
     assert engine.fuse(obs(0, person=0.02, idle=120, activity="nobody")).scores == {"away": 1.0}
-    assert "away" not in engine.fuse(obs(0, person=0.02, idle=20, activity="nobody")).scores
+    assert "away" not in engine.fuse(obs(0, person=0.02, idle=2, activity="nobody")).scores
     assert "away" not in engine.fuse(obs(0, person=0.97, idle=600, activity="nobody")).scores
 
 
 def test_idle_mac_with_person_defers_to_camera():
     f = engine.fuse(obs(0, app="Cursor", idle=300, activity="other"))
     assert f.rule == "camera" and max(f.scores, key=f.scores.get) == "other"
+
+
+def test_confident_camera_beats_stale_input():
+    # Phone in both hands 20 s after a mouse nudge: the camera's "other" wins.
+    assert engine.fuse(obs(0, idle=20, activity="other")).rule == "camera_other"
+    assert engine.fuse(obs(0, idle=20, activity="other")).scores == {"other": 1.0}
+    # Empty chair 20 s after the last input: away without waiting out away_idle_s.
+    assert engine.fuse(obs(0, idle=20, person=0.05, activity="nobody")).scores == {"away": 1.0}
+
+
+def test_fresh_input_beats_the_camera():
+    assert engine.fuse(obs(0, idle=1, activity="other")).rule == "os"
+    assert engine.fuse(obs(0, idle=1, person=0.05, activity="nobody")).rule == "os"
+
+
+def test_unsure_camera_does_not_override_input():
+    o = obs(0, idle=20)
+    o["activity"] = {"computer": 0.3, "gaming": 0.02, "other": 0.66, "nobody": 0.02}
+    assert engine.fuse(o).rule == "os"
 
 
 def test_bad_camera_is_unknown():

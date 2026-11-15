@@ -10,6 +10,7 @@ const HELP: Record<string, string> = {
   tablet_cutoff: "tablet_gaming at or above this means gaming",
   controllers_cutoff: "controllers_out at or above this means gaming",
   camera_cutoff: "camera_ok below this means unknown",
+  camera_override: "Camera this sure of other or nobody beats older input (above 1 = off)",
   reset_gap_s: "A longer gap between observations becomes away, seconds",
   stale_s: "Seconds without usable evidence before unknown",
 };

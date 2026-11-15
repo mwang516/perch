@@ -233,6 +233,7 @@ The engine is a **pure function**: `step(state, observation, now) -> (new_state,
 2. **Recent Mac input (under a few seconds)** → `away` is impossible.
 3. **Camera says nobody is in the chair** (`person_present` low) **and** the Mac has been idle for 60–90 s or more → `away`. Away **requires the camera**; idle time only confirms it.
 4. **`tablet_gaming` probability ≥ ~0.8** (Noul has no confidence field; tune the threshold) → `gaming`. **This overrides OS signals**, e.g. Chrome or Cursor frontmost on an idle Mac.
+4b. **Input 5–60 s old and the camera is ≥ 0.9 sure** of `other` (person present) or `nobody` (chair empty) → `other` / `away`. Added 2026-11-14: without it, a phone in both hands seconds after a mouse nudge was logged as `computer` (14 of 20 misses in the first 89 labels). `camera_override` in `Params`; above 1 turns it off.
 5. **Recent Mac input (under ~60 s) plus a mapped game app** → `gaming`. **Recent input with any other app** → `computer` (plus the `coding` tag if the app is on the coding list).
 6. **Otherwise** → Jev's `activity` answer (`computer` / `gaming` / `other`), with `nobody` handled by rule 3.
 
