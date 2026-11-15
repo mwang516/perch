@@ -30,7 +30,8 @@ def is_silhouette(path) -> bool:
     from PIL import Image
 
     img = Image.open(path).convert("RGBA").resize((32, 32))
-    solid = [(r, g, b) for r, g, b, a in img.getdata() if a > 128]
+    raw = img.tobytes()
+    solid = [tuple(raw[i:i + 3]) for i in range(0, len(raw), 4) if raw[i + 3] > 128]
     if not solid or len(solid) == 32 * 32:
         return False
     return all(max(px) - min(px) < 40 and max(px) < 110 for px in solid)
