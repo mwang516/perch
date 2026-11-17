@@ -41,6 +41,9 @@ CREATE TABLE IF NOT EXISTS gestures (
     action TEXT NOT NULL,
     success INTEGER NOT NULL
 );
+-- Every read is "one session's observations in time order" or "observations in a time range".
+CREATE INDEX IF NOT EXISTS observations_session_ts ON observations(session_id, ts);
+CREATE INDEX IF NOT EXISTS observations_ts ON observations(ts);
 """
 
 # What a frame can be labeled as. "skip" means the thumbnail is too unclear to judge; it is left out of accuracy.

@@ -64,3 +64,42 @@ def test_rapid_app_switching_is_rate_limited_but_not_lost():
     apps = {0.0: "Cursor", 0.5: "Chrome", 1.0: "Cursor", 1.5: "Chrome"}
     sent = [(t, hit[0]) for i in range(21) if (hit := s.check(FRAME, t := i * 0.5, apps.get(t, "Chrome"), 1.0, False))]
     assert sent == [(0.0, "heartbeat"), (config.APP_CHANGE_MIN_S, "app_change")]
+
+
+def moving(i):
+    """A frame that differs from the one before it by far more than the motion threshold."""
+    return np.full_like(FRAME, 200 if i % 2 else 0)
+
+
+def test_fast_window_closes_once_frames_agree_with_the_mode():
+    s = Sampler()
+    assert s.check(moving(0), 0.0, "Cursor", 1.0, False) == ("heartbeat", 0.0)
+    assert s.check(moving(1), 3.0, "Cursor", 1.0, False)[0] == "motion"
+    s.answered(True)
+    assert s.check(moving(1), 5.5, "Cursor", 1.0, False)[0] == "fast"
+    s.answered(True)
+    # Two frames in a row said nothing is changing: back to heartbeats, well inside the 30 s window.
+    assert s.check(moving(1), 8.0, "Cursor", 1.0, False) is None
+    assert s.check(moving(1), 5.5 + config.HEARTBEAT_S, "Cursor", 1.0, False)[0] == "heartbeat"
+
+
+def test_fast_window_stays_open_while_a_change_is_under_way():
+    s = Sampler()
+    s.check(moving(0), 0.0, "Cursor", 1.0, False)
+    s.check(moving(1), 3.0, "Cursor", 1.0, False)
+    sent = []
+    for i in range(1, 12):
+        s.answered(False)  # each frame disagrees with the mode: the engine hasn't switched yet
+        hit = s.check(moving(1), 3.0 + i * config.FAST_INTERVAL_S, "Cursor", 1.0, False)
+        sent.append(hit[0] if hit else None)
+    assert sent == ["fast"] * 11
+
+
+def test_one_disagreeing_frame_restarts_the_count():
+    s = Sampler()
+    s.check(moving(0), 0.0, "Cursor", 1.0, False)
+    s.check(moving(1), 3.0, "Cursor", 1.0, False)
+    s.answered(True)
+    s.answered(False)
+    s.answered(True)
+    assert s.check(moving(1), 5.5, "Cursor", 1.0, False)[0] == "fast"

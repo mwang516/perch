@@ -29,6 +29,10 @@ TICK_S = 0.5
 HEARTBEAT_S = 25
 FAST_INTERVAL_S = 2.5
 FAST_WINDOW_S = 30
+# The fast window closes early once this many frames in a row agree with the live mode: nothing is changing,
+# so the rest of the window would be spent re-confirming it (58% of the first 2,010 frames). 0 keeps the
+# whole window. A frame that disagrees with the mode (a change under way) keeps the window open.
+FAST_SETTLE_FRAMES = 2
 IDLE_THRESHOLD_S = 60
 # Flipping between apps would otherwise send a frame per switch (13 of the first 22 real observations).
 # A switch inside this window still gets its frame, once the window has passed.

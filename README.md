@@ -26,7 +26,7 @@ agent (desk.py) ── sampler decides when a frame is worth sending
 ```
 
 - **Jev answers camera-only questions.** All fusion with Mac signals happens in code (`engine.py`), so camera-only and fused accuracy can be compared on the same logs.
-- **Modes are never stored.** The API replays logged observations through the engine on every request, so changing a threshold re-derives every past day.
+- **Modes are never stored.** The API replays logged observations through the engine on every request, so changing a threshold re-derives every past day. Because the replay can see what came next, each switch is recorded from the moment the evidence changed rather than the moment the live engine became sure.
 - **The sampler is adaptive.** It sends on scene change, app switch, the Mac going idle, or a 25 s heartbeat, with one request in flight at a time and a daily token cap.
 
 ## Running it

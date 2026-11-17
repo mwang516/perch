@@ -21,6 +21,13 @@ class Sampler:
         self._was_idle = False
         self._retry = False
         self._app_pending = False
+        self._settled = 0
+
+    def answered(self, settled: bool) -> None:
+        """The last send came back. `settled` means the frame agreed with the live mode."""
+        self._settled = self._settled + 1 if settled else 0
+        if config.FAST_SETTLE_FRAMES and self._settled >= config.FAST_SETTLE_FRAMES:
+            self._fast_until = -math.inf
 
     def failed(self) -> None:
         """The last send got no answer: send the newest frame soon instead of waiting for the heartbeat."""
@@ -62,6 +69,10 @@ class Sampler:
         if trigger is None or busy:
             return None
         if trigger == "motion":
+            # A window already open keeps its count of agreeing frames: constant small movement (typing)
+            # re-triggers motion every few seconds and would otherwise hold the window open for good.
+            if now >= self._fast_until:
+                self._settled = 0
             self._fast_until = now + config.FAST_WINDOW_S
         self._last_thumb, self._last_send, self._retry, self._app_pending = thumb, now, False, False
         return trigger, score

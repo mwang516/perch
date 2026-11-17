@@ -256,3 +256,62 @@ def test_score_labels_splits_misses_into_lag_and_misread(tmp_path):
     assert r["n"] == 3 and r["fused"]["accuracy"] == 1 / 3 and r["verdict"]["accuracy"] == 2 / 3
     assert r["misses"] == {"lag": 1, "evidence": 1, "rescued": 0}
     assert r["fused"]["weighted_accuracy"] == 1 / 3 and r["reaction"]["switches"] == 0
+
+
+# --- backdating: the record moves a switch to where the evidence changed ---
+
+def away_then_back():
+    # At the computer, then the chair is empty from t=100 (Mac idle), with a frame every 5 s.
+    seq = [obs(t, idle=1.0) for t in range(0, 100, 5)]
+    seq += [obs(t, idle=300.0, person=0.02, activity="nobody") for t in range(100, 200, 5)]
+    return {"id": 1, "start": 0.0, "end": 200.0, "end_reason": "quit", "observations": seq}
+
+
+def test_switch_is_backdated_to_the_first_frame_that_said_so():
+    session = away_then_back()
+    live = replay.replay_session(session, P, backdate=False)
+    recorded = replay.replay_session(session, P)
+    assert [s["mode"] for s in live] == [s["mode"] for s in recorded] == ["computer", "away"]
+    assert live[1]["start"] > 120  # the engine needed some 30 s of evidence
+    assert recorded[1]["start"] == 100 and recorded[0]["end"] == 100
+    assert replay.totals(recorded)["away"] == 100
+
+
+def test_trace_keeps_both_the_recorded_and_the_live_mode():
+    trace = []
+    replay.replay_session(away_then_back(), P, trace)
+    at = {tr["t"]: tr for tr in trace}
+    assert at[100]["mode"] == "away" and at[100]["live_mode"] == "computer"
+    assert at[95]["mode"] == at[95]["live_mode"] == "computer"
+    # Reaction time is still measured on the live mode.
+    assert replay.switch_delays(trace) == [live_start - 100 for live_start in
+                                           [replay.replay_session(away_then_back(), P, backdate=False)[1]["start"]]]
+
+
+def test_a_blip_is_not_backdated_across():
+    session = away_then_back()
+    session["observations"][22] = obs(110, idle=300.0)  # someone visible at the computer for one frame
+    recorded = replay.replay_session(session, P)
+    assert recorded[1]["mode"] == "away" and recorded[1]["start"] == 115
+
+
+def test_segments_never_overlap_after_backdating(tmp_path):
+    path = tmp_path / "f.db"
+    fake.generate(3, 7, path)
+    conn = sqlite3.connect(path)
+    for session in replay.load(conn):
+        segments = replay.replay_session(session, P)
+        assert all(a["end"] <= b["start"] for a, b in zip(segments, segments[1:]))
+        assert all(s["end"] > s["start"] for s in segments)
+        # Backdating moves boundaries, never the amount of time covered.
+        plain = replay.replay_session(session, P, backdate=False)
+        assert abs(sum(s["end"] - s["start"] for s in segments) - sum(s["end"] - s["start"] for s in plain)) < 1e-6
+
+
+def test_load_one_session_by_id(tmp_path):
+    path = tmp_path / "f.db"
+    fake.generate(2, 7, path)
+    conn = sqlite3.connect(path)
+    everything = replay.load(conn)
+    assert len(everything) > 1
+    assert replay.load(conn, session_id=everything[-1]["id"]) == [everything[-1]]

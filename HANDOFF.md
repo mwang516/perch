@@ -60,7 +60,7 @@ Goal: a genuinely useful personal tool **and a resume project**. Resume strength
 - **`controllers_out` ≥ 0.5 means gaming**, overriding the Mac like `tablet_gaming`. Both cutoffs are 0.5.
 - **Modes are derived at read time, not stored.** There is no `modes` table. The API replays observations through the engine, so a threshold change re-derives every past day. In-session gaps over 120 s become away segments in `replay.py`. The agent also runs the engine live, but only to pace the sampler and label the console line.
 - **Sessions:** a session opens when the camera first delivers frames. The camera gone for over 120 s of awake time ends it (`camera_lost`), timed at the moment the camera was last live. Ctrl+C, closing the terminal and SIGTERM end it as `quit`; pausing from the menu bar ends it as `paused`; an unexpected error as `error`. Only a hard kill leaves a session open (a crash).
-- **Sampler:** the heartbeat is 45 s while the live mode is away. App switches send at most one frame per 2.5 s. A daily token cap exists but is off (`DAILY_TOKEN_BUDGET = None`); when set, sampling slows at 80% and drops to a 120 s heartbeat past it.
+- **Sampler:** the 30 s fast window closes early once two frames in a row agree with the live mode (`FAST_SETTLE_FRAMES`); a frame that disagrees keeps it open. Added 2026-11-17 because 58% of the first 2,010 frames were fast-window frames re-confirming an unchanged scene; untested on a live camera. Motion scores do not separate real changes from typing (medians 12.0 vs 10.5), so raising `MOTION_THRESHOLD` would drop both alike. The heartbeat is 45 s while the live mode is away. App switches send at most one frame per 2.5 s. A daily token cap exists but is off (`DAILY_TOKEN_BUDGET = None`); when set, sampling slows at 80% and drops to a 120 s heartbeat past it.
 - **Thumbnails** are kept 30 days unless labeled.
 - **No monitor mask** in the sampler (a marked experiment in `config.py`).
 - **Camera permission** is requested from the main thread (`camera.request_access`), because OpenCV cannot prompt from the capture thread.
@@ -68,7 +68,7 @@ Goal: a genuinely useful personal tool **and a resume project**. Resume strength
 
 **Known weaknesses:**
 
-- A mode's start lags the real change by roughly 20–40 s, and entering away by over a minute. Segment starts are not backdated.
+- Live, a mode's start lags the real change by a median 24 s. The record doesn't: at read time `replay_session` backdates each switch to the first frame of the unbroken run that already said the new mode (final-mode accuracy 76% → 82% on the first 89 labels, no extra flicker). Activities shorter than the smoothing still never register.
 - The coding tag follows the frontmost app frame by frame, so a glance at a non-coding site splits a coding stretch.
 - Leaning back may take the torso out of the left edge of the frame; with the Mac idle that would read as away.
 - A retried connection error that succeeds leaves no trace in the database, only a console line.

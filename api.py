@@ -195,7 +195,7 @@ def live(request: Request, n: int = 40) -> dict:
         last = conn.execute("SELECT id FROM sessions ORDER BY id DESC LIMIT 1").fetchone()
         if not last:
             return {"session": None, "observations": [], "now": datetime.now().timestamp()}
-        session = next(s for s in replay.load(conn) if s["id"] == last["id"])
+        session = replay.load(conn, session_id=last["id"])[0]
         rows = conn.execute(
             """SELECT id, trigger, change_score, status, error, latency_ms, input_tokens, answers, thumb_path
                FROM observations WHERE session_id = ? ORDER BY ts""", (last["id"],)

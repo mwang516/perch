@@ -185,6 +185,7 @@ class Agent:
         if not result["ok"]:
             self.last_error = str(result.get("error"))[:120]
         print_result(context(obs), result, self.live_mode.update(obs, result))
+        self.sampler.answered(self.live_mode.settled)
         self.budget.add(result.get("tokens"))
         if config.DAILY_TOKEN_BUDGET and self.budget.level() != self.budget_level:
             self.budget_level = self.budget.level()

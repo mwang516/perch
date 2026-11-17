@@ -153,7 +153,7 @@ export function AccuracyPage({ query }: { query: string }) {
               <div className="tile-value">{secs(data.reaction.median_s)}</div>
               <div className="tile-note">
                 {data.reaction.switches > 0
-                  ? `typical; 9 in 10 within ${secs(data.reaction.p90_s)} · ${data.reaction.switches} switches`
+                  ? `live; 9 in 10 within ${secs(data.reaction.p90_s)} · ${data.reaction.switches} switches`
                   : "no mode switches recorded yet"}
               </div>
             </div>
@@ -201,7 +201,8 @@ export function AccuracyPage({ query }: { query: string }) {
                   <tbody>
                     <tr>
                       <td>
-                        <b>Slow to react.</b> The frame itself was read correctly, but the mode hadn't switched yet.
+                        <b>Too brief to register.</b> The frame itself was read correctly, but the activity ended before the
+                        mode switched to it.
                       </td>
                       <td className="num">{data.misses.lag}</td>
                     </tr>
@@ -219,8 +220,10 @@ export function AccuracyPage({ query }: { query: string }) {
                 </table>
               )}
               <p className="hint">
-                Shorter smoothing (tau_s and min_dwell_s in the tuning panel) trades the first row against more
-                flicker. The second row needs better questions, rules or camera angle.
+                Switches are recorded from the moment the evidence changed, so a slow switch no longer costs
+                anything here; only activities shorter than the smoothing do. Shorter smoothing (tau_s and
+                min_dwell_s in the tuning panel) trades the first row against more flicker. The second row needs
+                better questions, rules or camera angle.
               </p>
             </section>
           </div>

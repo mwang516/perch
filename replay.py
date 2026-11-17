@@ -29,15 +29,17 @@ def to_obs(row: sqlite3.Row | dict) -> dict:
     }
 
 
-def load(conn: sqlite3.Connection, start_iso: str | None = None, end_iso: str | None = None) -> list[dict]:
-    """Sessions overlapping [start, end), each with its observations in time order."""
+def load(conn: sqlite3.Connection, start_iso: str | None = None, end_iso: str | None = None,
+         session_id: int | None = None) -> list[dict]:
+    """Sessions overlapping [start, end), each with its observations in time order; or just one, by id."""
     conn.row_factory = sqlite3.Row
     sessions = conn.execute(
         """SELECT * FROM sessions
            WHERE (:end IS NULL OR started_at < :end)
              AND (:start IS NULL OR ended_at IS NULL OR ended_at >= :start)
+             AND (:id IS NULL OR id = :id)
            ORDER BY started_at""",
-        {"start": start_iso, "end": end_iso},
+        {"start": start_iso, "end": end_iso, "id": session_id},
     ).fetchall()
     out = []
     for s in sessions:
@@ -52,44 +54,70 @@ def load(conn: sqlite3.Connection, start_iso: str | None = None, end_iso: str | 
     return out
 
 
-def replay_session(session: dict, p: Params = Params(), trace: list | None = None) -> list[dict]:
+def replay_session(session: dict, p: Params = Params(), trace: list | None = None, backdate: bool = True) -> list[dict]:
     """Mode segments for one session: {session_id, mode, coding, start, end, gap}.
 
     A gap between observations longer than reset_gap_s (lid closed, sleep) becomes an away segment.
     A session with no clean end (crash) stops at its last observation.
+
+    The engine is causal: it switches some 20 to 30 s after the evidence changes, once it is sure. Read back
+    later, that delay is known, so with `backdate` a switch is moved to the first frame of the unbroken run
+    of frames that already said the new mode. The record gets the timing right without the live mode
+    flickering. `trace` rows carry both: "mode" as recorded, "live_mode" as it stood at the time.
     """
     segments: list[dict] = []
     sid = session["id"]
+    rows: list[dict] = []  # one per observation, in order; the trace
+    floor = 0  # backdating never reaches before this row: the last switch, gap or reset
 
-    def close(end: float) -> None:
-        if segments and segments[-1]["end"] is None:
-            segments[-1]["end"] = end
+    def cut(at: float) -> None:
+        """Ends the record at `at`, dropping anything that had started later (a coding split inside a run)."""
+        while segments and segments[-1]["start"] >= at and not segments[-1]["gap"]:
+            segments.pop()
+        if segments and (segments[-1]["end"] is None or segments[-1]["end"] > at):
+            segments[-1]["end"] = at
 
     def gap(start: float, end: float) -> None:
-        close(start)
+        cut(start)
         segments.append({"session_id": sid, "mode": "away", "coding": False, "start": start, "end": end, "gap": True})
 
     state, prev_t = State(), session["start"]
     for obs in session["observations"]:
         if obs["t"] - prev_t > p.reset_gap_s:
             gap(prev_t, obs["t"])
-            state = State()
+            state, floor = State(), len(rows)
+        before = state.mode
         state, events = engine.step(state, obs, p)
+        f = engine.fuse(obs, p)
+        # `verdict` is what this one frame says on its own, before smoothing; None when it says nothing.
+        rows.append({"id": obs["id"], "t": obs["t"], "mode": state.mode, "live_mode": state.mode,
+                     "coding": state.coding, "rule": f.rule,
+                     "verdict": max(f.scores, key=f.scores.get) if f.scores else None, "scores": state.scores})
         for e in events:
-            close(e["t"])
-            segments.append({"session_id": sid, "mode": e["mode"], "coding": e["coding"], "start": e["t"], "end": None, "gap": False})
-        if trace is not None:
-            f = engine.fuse(obs, p)
-            # `verdict` is what this one frame says on its own, before smoothing; None when it says nothing.
-            trace.append({"id": obs["id"], "t": obs["t"], "mode": state.mode, "coding": state.coding, "rule": f.rule,
-                          "verdict": max(f.scores, key=f.scores.get) if f.scores else None, "scores": state.scores})
+            at = e["t"]
+            if e["mode"] != before:
+                first = len(rows) - 1
+                if backdate and before is not None:
+                    while first > floor and rows[first - 1]["verdict"] in (e["mode"], None):
+                        first -= 1
+                    while rows[first]["verdict"] is None and first < len(rows) - 1:
+                        first += 1  # a run doesn't start on a frame that said nothing
+                    for row in rows[first:]:
+                        row["mode"], row["coding"] = e["mode"], e["coding"]
+                    at = rows[first]["t"]
+                floor = len(rows) - 1
+            cut(at)
+            segments.append({"session_id": sid, "mode": e["mode"], "coding": e["coding"], "start": at, "end": None, "gap": False})
         prev_t = obs["t"]
 
+    if trace is not None:
+        trace.extend(rows)
     end = session["end"]
     if end is not None and end - prev_t > p.reset_gap_s:
         gap(prev_t, end)
-    close(prev_t if end is None else end)
-    return [s for s in segments if s["end"] > s["start"]]
+    elif segments and segments[-1]["end"] is None:
+        segments[-1]["end"] = prev_t if end is None else end
+    return [s for s in segments if s["end"] is not None and s["end"] > s["start"]]
 
 
 def replay(sessions: list[dict], p: Params = Params()) -> list[dict]:
@@ -156,15 +184,16 @@ def switch_delays(trace: list[dict]) -> list[float]:
     with the mode (in the unbroken run leading up to the switch) until the mode changed."""
     delays, diverged_at, prev = [], None, None
     for tr in trace:
-        if prev is not None and tr["mode"] != prev:
+        mode = tr.get("live_mode", tr["mode"])
+        if prev is not None and mode != prev:
             delays.append(tr["t"] - diverged_at if diverged_at is not None else 0.0)
             diverged_at = None
         if tr["verdict"] is not None:
-            if tr["verdict"] == tr["mode"]:
+            if tr["verdict"] == mode:
                 diverged_at = None
             elif diverged_at is None:
                 diverged_at = tr["t"]
-        prev = tr["mode"]
+        prev = mode
     return delays
 
 

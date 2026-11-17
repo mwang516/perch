@@ -55,12 +55,13 @@ class LiveMode:
 
     def __init__(self):
         self.state = engine.State()
+        self.settled = False  # the last frame, on its own, agreed with the mode: nothing is changing
 
     def reset(self) -> None:
-        self.state = engine.State()
+        self.state, self.settled = engine.State(), False
 
     def update(self, obs: dict, result: dict) -> str | None:
-        self.state, _ = engine.step(self.state, {
+        frame = {
             "t": replay.to_epoch(obs["ts"]),
             "ok": result["ok"],
             "nouls": result.get("nouls"),
@@ -68,7 +69,10 @@ class LiveMode:
             "app": obs["app"],
             "domain": obs["domain"],
             "idle_s": obs["idle_s"],
-        })
+        }
+        self.state, _ = engine.step(self.state, frame)
+        scores = engine.fuse(frame).scores
+        self.settled = bool(scores) and max(scores, key=scores.get) == self.state.mode
         return self.state.mode
 
     @property
