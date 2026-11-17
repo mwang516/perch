@@ -150,21 +150,36 @@ def day(request: Request, date: date | None = None) -> dict:
     }
 
 
+# Totals of finished days, keyed by (database, day, thresholds). A past day's observations never change,
+# so a 90-day view only replays the days it hasn't seen yet; today is always recomputed.
+_DAY_TOTALS: dict = {}
+
+
 @app.get("/api/days")
 def days(request: Request, n: int = 7, until: date | None = None) -> list[dict]:
     """Totals for the n local days ending at `until` (default today), oldest first."""
-    if not 1 <= n <= 90:
-        raise HTTPException(400, "n must be between 1 and 90")
-    last = until or datetime.now().date()
+    if not 1 <= n <= 400:
+        raise HTTPException(400, "n must be between 1 and 400")
+    today = datetime.now().date()
+    last = until or today
     wanted = [last - timedelta(days=i) for i in range(n - 1, -1, -1)]
     p = params_from(request)
-    conn = connect()
-    try:
-        sessions = replay.load(conn, utc_iso(day_window(wanted[0])[0]), utc_iso(day_window(last)[1]))
-    finally:
-        conn.close()
-    segments = replay.replay(sessions, p)
-    return [{"date": d.isoformat(), "totals": summarize(segments, *day_window(d))} for d in wanted]
+    path = str(db_path())
+    missing = [d for d in wanted if d >= today or (path, d, p) not in _DAY_TOTALS]
+    if missing:
+        conn = connect()
+        try:
+            sessions = replay.load(conn, utc_iso(day_window(missing[0])[0]), utc_iso(day_window(missing[-1])[1]))
+        finally:
+            conn.close()
+        segments = replay.replay(sessions, p)
+        if len(_DAY_TOTALS) > 5000:
+            _DAY_TOTALS.clear()
+        fresh = {d: summarize(segments, *day_window(d)) for d in missing}
+        _DAY_TOTALS.update({(path, d, p): t for d, t in fresh.items() if d < today})
+    else:
+        fresh = {}
+    return [{"date": d.isoformat(), "totals": fresh.get(d) or _DAY_TOTALS[(path, d, p)]} for d in wanted]
 
 
 # ---- Live view ----
@@ -253,7 +268,7 @@ def label_summary() -> dict:
         remaining = conn.execute(f"SELECT COUNT(*) {UNLABELED}").fetchone()[0]
     finally:
         conn.close()
-    return {"counts": counts, "labeled": sum(counts.values()), "remaining": remaining}
+    return {"counts": counts, "labeled": sum(counts.values()), "remaining": remaining, "target": config.LABEL_TARGET}
 
 
 @app.post("/api/label")

@@ -21,26 +21,31 @@ import config
 MODES = ("computer", "gaming", "other", "away", "unknown")
 
 
+def _d(name: str, default: float) -> float:
+    return float(config.ENGINE.get(name, default))
+
+
 @dataclass(frozen=True)
 class Params:
-    """All numbers are starting points, to be tuned by replaying real logs."""
+    """All numbers are starting points, to be tuned by replaying real logs. An [engine] table in
+    settings.toml overrides any of them by name."""
 
     # Smoothing time constant. Must stay above ~1.1x the heartbeat (25 s), or one odd heartbeat frame can flip the mode.
-    tau_s: float = 30.0
-    switch_score: float = 0.6  # a mode needs at least this smoothed score to take over
-    switch_lead: float = 0.15  # ...and must lead the current mode by this much
-    min_dwell_s: float = 30.0  # ...and the current mode must have lasted this long
-    recent_input_s: float = 5.0  # input this recent means he's certainly at the Mac
-    active_input_s: float = 60.0  # the frontmost app is trusted only with input this recent
-    away_idle_s: float = 60.0  # away needs an empty chair AND the Mac idle this long
-    person_cutoff: float = 0.5
-    tablet_cutoff: float = 0.5
-    controllers_cutoff: float = 0.5
-    camera_cutoff: float = 0.5
+    tau_s: float = _d("tau_s", 30.0)
+    switch_score: float = _d("switch_score", 0.6)  # a mode needs at least this smoothed score to take over
+    switch_lead: float = _d("switch_lead", 0.15)  # ...and must lead the current mode by this much
+    min_dwell_s: float = _d("min_dwell_s", 30.0)  # ...and the current mode must have lasted this long
+    recent_input_s: float = _d("recent_input_s", 5.0)  # input this recent means he's certainly at the Mac
+    active_input_s: float = _d("active_input_s", 60.0)  # the frontmost app is trusted only with input this recent
+    away_idle_s: float = _d("away_idle_s", 60.0)  # away needs an empty chair AND the Mac idle this long
+    person_cutoff: float = _d("person_cutoff", 0.5)
+    tablet_cutoff: float = _d("tablet_cutoff", 0.5)
+    controllers_cutoff: float = _d("controllers_cutoff", 0.5)
+    camera_cutoff: float = _d("camera_cutoff", 0.5)
     # An "other" or "nobody" answer this sure overrides Mac input older than recent_input_s. Above 1 turns it off.
-    camera_override: float = 0.9
-    reset_gap_s: float = 120.0  # a longer gap between observations resets the smoothed scores
-    stale_s: float = 90.0  # this long with no usable evidence (failed Jev calls) means unknown
+    camera_override: float = _d("camera_override", 0.9)
+    reset_gap_s: float = _d("reset_gap_s", 120.0)  # a longer gap between observations resets the smoothed scores
+    stale_s: float = _d("stale_s", 90.0)  # this long with no usable evidence (failed Jev calls) means unknown
 
 
 @dataclass(frozen=True)

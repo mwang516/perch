@@ -33,3 +33,14 @@ def chrome_domain() -> str | None:
         return None
     host = urlparse(out.stdout.strip()).hostname
     return host.removeprefix("www.") if host else None
+
+
+def notify(title: str, message: str) -> None:
+    """A macOS notification. Through osascript, because the menu bar app runs as a plain Python process
+    inside Perch.app and has no bundle of its own to post notifications from."""
+    script = "on run argv\ndisplay notification (item 2 of argv) with title (item 1 of argv)\nend run"
+    try:
+        subprocess.Popen(["osascript", "-e", script, title, message],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass

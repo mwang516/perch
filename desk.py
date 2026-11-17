@@ -12,7 +12,7 @@ import db
 import signals
 from camera import Camera, authorized, list_cameras, request_access
 from jev import Jev
-from lifecycle import LiveMode, SessionTracker, TokenBudget
+from lifecycle import LiveMode, SessionTracker, TokenBudget, Watchdog
 from sampler import Sampler
 
 
@@ -54,7 +54,10 @@ class Agent:
     def __init__(self, dry_run: bool = False):
         self.dry_run = dry_run
         print(f"cameras visible: {list_cameras()}")
-        print(f"looking for: '{config.CAMERA_NAME}'" + ("  (dry run, no Jev calls)" if dry_run else ""))
+        if config.CAMERA_NAME:
+            print(f"looking for: '{config.CAMERA_NAME}'" + ("  (dry run, no Jev calls)" if dry_run else ""))
+        else:
+            print("no camera chosen: set camera_name in settings.toml (see settings.example.toml), then restart")
         request_access()
         self.cam = Camera(config.CAMERA_NAME)
         self.cam.start()
@@ -73,6 +76,10 @@ class Agent:
         self.pending_obs: dict = {}
         self.connected: bool | None = None
         self.paused = False
+        self.pause_until: float | None = None  # wall-clock time a timed pause ends; None for "until I resume"
+        self.watchdog = Watchdog()
+        self.jev_failures = 0
+        self.last_error: str | None = None
         self.gestures = None
         self._start_gestures()
 
@@ -91,19 +98,60 @@ class Agent:
             print(f"gestures off: {type(e).__name__}: {e}")
 
     @property
+    def problem(self) -> str | None:
+        """Why nothing is being recorded right now, or None when recording (see lifecycle.Watchdog)."""
+        if self.paused:
+            return "paused" if self.pause_until is None else None
+        if not config.CAMERA_NAME:
+            return "setup"
+        if not authorized():
+            return "permission"
+        if not self.connected:
+            return "camera"
+        return "jev" if self.jev_failures >= config.ALERT_JEV_FAILURES else None
+
+    @property
     def status(self) -> str:
         """One line for the menu bar."""
         if self.paused:
-            return "Paused"
+            if self.pause_until is None:
+                return "Paused"
+            return f"Paused until {time.strftime('%-I:%M %p', time.localtime(self.pause_until)).lower()}"
+        if not config.CAMERA_NAME:
+            return "No camera chosen (settings.toml)"
         if not authorized():
             return "Camera access not allowed"
         if not self.connected:
             return f"Waiting for {config.CAMERA_NAME}"
+        if self.jev_failures >= config.ALERT_JEV_FAILURES:
+            return "Jev calls are failing"
         mode = self.live_mode.state.mode
         return f"Tracking: {mode}" if mode else "Tracking"
 
-    def pause(self) -> None:
-        """Stops tracking and releases the camera. The session ends, so paused time is untracked."""
+    def _notice(self, problem: str) -> tuple[str, str]:
+        return {
+            "paused": ("Perch is still paused", "Nothing is being recorded. Choose Resume tracking in the menu bar."),
+            "setup": ("Perch has no camera chosen", "Set camera_name in settings.toml, then restart Perch."),
+            "permission": ("Perch can't use the camera",
+                           "Allow Perch under System Settings > Privacy & Security > Camera."),
+            "camera": ("Perch is not recording",
+                       f"{config.CAMERA_NAME} isn't available. Check the phone is locked, charged and nearby."),
+            "jev": ("Perch can't reach Jev", f"The last {self.jev_failures} calls failed: {self.last_error}"),
+        }[problem]
+
+    def _watch(self) -> None:
+        due = self.watchdog.check(self.problem, time.monotonic(),
+                                  signals.idle_seconds() < config.ALERT_AT_MAC_IDLE_S)
+        if due:
+            title, message = self._notice(due)
+            print(f"notice: {title}. {message}")
+            if config.NOTIFICATIONS and not self.dry_run:
+                signals.notify(title, message)
+
+    def pause(self, seconds: float | None = None) -> None:
+        """Stops tracking and releases the camera. The session ends, so paused time is untracked.
+        With `seconds`, tracking resumes by itself after that long; without, it waits for resume()."""
+        self.pause_until = time.time() + seconds if seconds else None
         if self.paused:
             return
         self.paused = True
@@ -114,12 +162,12 @@ class Agent:
             self.gestures = None
         self.cam.stop()
         self.connected = None
-        print("paused")
+        print(f"paused ({self.status.lower()})")
 
     def resume(self) -> None:
         if not self.paused:
             return
-        self.paused = False
+        self.paused, self.pause_until = False, None
         self.sampler = Sampler()
         self.cam = Camera(config.CAMERA_NAME)
         self.cam.start()
@@ -133,6 +181,9 @@ class Agent:
             # Anything unexpected from the Jev call is one failed observation, not a dead agent.
             result = {"ok": False, "error": f"{type(e).__name__}: {e}", "latency_ms": None}
         obs, self.pending = self.pending_obs, None
+        self.jev_failures = 0 if result["ok"] else self.jev_failures + 1
+        if not result["ok"]:
+            self.last_error = str(result.get("error"))[:120]
         print_result(context(obs), result, self.live_mode.update(obs, result))
         self.budget.add(result.get("tokens"))
         if config.DAILY_TOKEN_BUDGET and self.budget.level() != self.budget_level:
@@ -156,6 +207,9 @@ class Agent:
             self.last_prune = time.monotonic()
         while self.gestures and not self.gestures.events.empty():
             db.add_gesture(self.conn, *self.gestures.events.get())
+        if self.paused and self.pause_until is not None and time.time() >= self.pause_until:
+            self.resume()
+        self._watch()
         if self.paused:
             return
 

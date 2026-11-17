@@ -704,3 +704,66 @@ kbd {
 .live-table .swatch {
   margin-right: 6px;
 }
+
+/* Trends: the week chart with many columns. */
+.week.dense {
+  gap: 2px;
+  height: 230px;
+}
+.week.dense .week-label {
+  padding: 1px 0;
+  overflow: visible;
+}
+.week.dense .week-day:hover .week-column {
+  outline: 1px solid var(--axis);
+  outline-offset: 1px;
+}
+.sub-row td {
+  color: var(--ink-2);
+}
+.sub-row td:first-child {
+  padding-left: 18px;
+}
+button.link {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+/* Label page: progress towards the target, and what each button means. */
+.label-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.label-meter {
+  width: 120px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--grid);
+  overflow: hidden;
+}
+.label-meter span {
+  display: block;
+  height: 100%;
+  background: var(--computer);
+}
+.label-btn {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+.label-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.label-means {
+  font-weight: 400;
+  font-size: 12px;
+  color: var(--ink-2);
+}

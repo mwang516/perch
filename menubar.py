@@ -1,4 +1,4 @@
-"""Menu bar app: the agent plus the dashboard server, with Pause / Resume / Quit.
+"""Menu bar app: the agent plus the dashboard server, with Pause / Resume / Restart / Quit.
 
 Run through alwayson/install.sh, which wraps it in Perch.app so macOS can grant it camera access under
 its own name and start it at login. For a quick look without installing: `python menubar.py` from a
@@ -9,7 +9,9 @@ import os
 import signal
 import subprocess
 import sys
+import time
 import webbrowser
+from pathlib import Path
 
 import rumps
 from AppKit import NSApplication, NSApplicationActivationPolicyAccessory
@@ -22,6 +24,10 @@ LAUNCHD_LABEL = "com.perch.agent"
 ICONS = {"computer": "💻", "gaming": "🎮", "other": "☕", "away": "🚪", "unknown": "❔"}
 # Drop a PNG here to replace the bird emoji. It is scaled to menu bar size.
 ICON_PATH = config.BASE_DIR / "assets" / "menubar.png"
+PAUSE_CHOICES = (("For 30 minutes", 30 * 60), ("For 1 hour", 3600), ("For 2 hours", 2 * 3600), ("Until I resume", None))
+# Words beside the icon while nothing is being recorded, so a stopped Perch can't be mistaken for a running one.
+PROBLEM_TITLES = {"setup": "Set up", "permission": "No camera access", "camera": "No camera", "jev": "Jev down"}
+PROBLEM_SHOWN_AFTER_S = 10  # the camera takes a few seconds to connect at start and after a pause
 
 
 def is_silhouette(path) -> bool:
@@ -37,6 +43,21 @@ def is_silhouette(path) -> bool:
     return all(max(px) - min(px) < 40 and max(px) < 110 for px in solid)
 
 
+def faded_icon(path: Path) -> str | None:
+    """A see-through copy of the icon, shown while paused."""
+    from PIL import Image
+
+    try:
+        out = Path.home() / "Library" / "Caches" / "Perch" / "menubar-paused.png"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        img = Image.open(path).convert("RGBA")
+        img.putalpha(img.getchannel("A").point(lambda a: a * 35 // 100))
+        img.save(out)
+        return str(out)
+    except OSError:
+        return None
+
+
 class PerchApp(rumps.App):
     def __init__(self):
         self.has_icon = ICON_PATH.exists()
@@ -44,14 +65,20 @@ class PerchApp(rumps.App):
             super().__init__("Perch", icon=str(ICON_PATH), template=is_silhouette(ICON_PATH), quit_button=None)
         else:
             super().__init__("Perch", title="🐦", quit_button=None)
+        self.paused_icon = faded_icon(ICON_PATH) if self.has_icon else None
+        self.shown_icon = str(ICON_PATH)
         self.agent = Agent()
         self.end_reason = "quit"
         self.status_item = rumps.MenuItem("Starting…")
-        self.pause_item = rumps.MenuItem("Pause tracking", callback=self.toggle_pause)
+        self.pause_menu = rumps.MenuItem("Pause tracking")
+        for label, seconds in PAUSE_CHOICES:
+            self.pause_menu.add(rumps.MenuItem(label, callback=lambda _, s=seconds: self.agent.pause(s)))
+        self.resume_item = rumps.MenuItem("Resume tracking", callback=lambda _: self.agent.resume())
         self.menu = [
             self.status_item,
             None,
-            self.pause_item,
+            self.pause_menu,
+            self.resume_item,
             rumps.MenuItem("Open dashboard", callback=lambda _: webbrowser.open(DASHBOARD_URL)),
             None,
             rumps.MenuItem("Restart Perch", callback=self.restart),
@@ -67,6 +94,8 @@ class PerchApp(rumps.App):
         # where the app leaves through quit() so the session is closed cleanly.
         self.stop_requested = False
         signal.signal(signal.SIGTERM, lambda *_: setattr(self, "stop_requested", True))
+        self.resume_item.hide()
+        self.was_paused = False
         self.timer = rumps.Timer(self.tick, config.TICK_S)
         self.timer.start()
 
@@ -86,22 +115,29 @@ class PerchApp(rumps.App):
         status = self.agent.status
         if self.status_item.title != status:
             self.status_item.title = status
-        mode = self.agent.live_mode.state.mode
-        if self.has_icon:
-            # The picture is the icon; the mode sits beside it as a small emoji, nothing while waiting.
-            title = "⏸" if self.agent.paused else ICONS.get(mode) if self.agent.connected else None
-        else:
-            title = "⏸" if self.agent.paused else ICONS.get(mode, "🐦") if self.agent.connected else "🐦"
+        # A timed pause ends by itself, so the menu follows the agent rather than the last click.
+        if self.agent.paused != self.was_paused:
+            self.was_paused = self.agent.paused
+            (self.resume_item.show if self.agent.paused else self.resume_item.hide)()
+            self.pause_menu.title = "Pause for longer" if self.agent.paused else "Pause tracking"
+        title = self.title_text()
         if self.title != title:
             self.title = title
+        icon = self.paused_icon if self.agent.paused and self.paused_icon else str(ICON_PATH)
+        if self.has_icon and icon != self.shown_icon:
+            self.shown_icon = self.icon = icon
 
-    def toggle_pause(self, sender) -> None:
-        if self.agent.paused:
-            self.agent.resume()
-            sender.title = "Pause tracking"
-        else:
-            self.agent.pause()
-            sender.title = "Resume tracking"
+    def title_text(self) -> str | None:
+        """The words or emoji beside the icon. With no icon picture, a bird emoji stands in for it."""
+        agent = self.agent
+        if agent.paused:
+            until = agent.pause_until
+            return "Paused" if until is None else f"Paused til {time.strftime('%-I:%M', time.localtime(until))}"
+        problem = agent.problem
+        if problem and agent.watchdog.lasted(time.monotonic()) >= PROBLEM_SHOWN_AFTER_S:
+            return PROBLEM_TITLES[problem]
+        mode = ICONS.get(agent.live_mode.state.mode) if agent.connected else None
+        return mode if self.has_icon else mode or "🐦"
 
     def restart(self, _) -> None:
         """Picks up code, config and icon changes. Installed: alwayson/restart.sh rebuilds the dashboard and

@@ -35,9 +35,9 @@ function Legend() {
   );
 }
 
-export function DayPage({ query }: { query: string }) {
+export function DayPage({ query, initialDate }: { query: string; initialDate?: string }) {
   const today = isoDate(new Date());
-  const [date, setDate] = useState(today);
+  const [date, setDate] = useState(initialDate && initialDate <= today ? initialDate : today);
   const [day, setDay] = useState<Day | null>(null);
   const [week, setWeek] = useState<DaySummary[]>([]);
   const [error, setError] = useState<string | null>(null);

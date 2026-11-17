@@ -103,3 +103,39 @@ class TokenBudget:
         if self.used >= config.DAILY_TOKEN_BUDGET:
             return "over"
         return "slow" if self.used >= config.DAILY_TOKEN_BUDGET * config.BUDGET_SLOW_AT else "ok"
+
+
+class Watchdog:
+    """Decides when to tell the user that nothing is being recorded.
+
+    `problem` is None while recording, or a short name for why not: "setup", "permission", "camera",
+    "paused" (only a pause with no end time) or "jev". A problem has to last for its delay before the
+    first notice, repeats every ALERT_REPEAT_S, and is only raised while the Mac is in use, so a phone
+    that died overnight is reported when the user is back rather than to an empty room.
+    """
+
+    def __init__(self):
+        self._problem: str | None = None
+        self._since = 0.0
+        self._last: float | None = None
+
+    def delay(self, problem: str) -> float:
+        return {"camera": config.ALERT_CAMERA_S, "paused": config.ALERT_PAUSED_S,
+                "permission": config.ALERT_PERMISSION_S, "setup": config.ALERT_PERMISSION_S}.get(problem, 0)
+
+    def check(self, problem: str | None, now: float, at_mac: bool) -> str | None:
+        """Call every tick. `now` is monotonic, so time asleep doesn't count: waking the Mac, when the
+        camera takes a moment to reconnect, is not a problem. Returns the problem when it is time to notify."""
+        if problem != self._problem:
+            self._problem, self._since, self._last = problem, now, None
+        if problem is None or not at_mac:
+            return None
+        due = self._since + self.delay(problem) if self._last is None else self._last + config.ALERT_REPEAT_S
+        if now < due:
+            return None
+        self._last = now
+        return problem
+
+    def lasted(self, now: float) -> float:
+        """How long the current problem has gone on; 0 while recording."""
+        return now - self._since if self._problem else 0.0

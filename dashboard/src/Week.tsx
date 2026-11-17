@@ -9,15 +9,19 @@ interface Props {
   days: DaySummary[];
   selected: string;
   onSelect: (date: string) => void;
+  /** Text under a column; an empty string leaves it blank. Defaults to weekday and day of month. */
+  label?: (date: Date) => string;
+  /** Many columns: tighter spacing. */
+  dense?: boolean;
 }
 
-export function Week({ days, selected, onSelect }: Props) {
+export function Week({ days, selected, onSelect, label, dense }: Props) {
   const [hover, setHover] = useState<string | null>(null);
   const tallest = Math.max(...days.map((d) => STACK.reduce((sum, m) => sum + d.totals[m], 0)), 3600);
   const top = Math.ceil(tallest / 3600);
 
   return (
-    <div className="week">
+    <div className={dense ? "week dense" : "week"}>
       <div className="week-scale" aria-hidden="true">
         <span>{top}h</span>
         <span>0</span>
@@ -42,11 +46,14 @@ export function Week({ days, selected, onSelect }: Props) {
               ))}
             </span>
             <span className="week-label">
-              {date.toLocaleDateString([], { weekday: "short" })} {date.getDate()}
+              {label ? label(date) : `${date.toLocaleDateString([], { weekday: "short" })} ${date.getDate()}`}
             </span>
             {hover === d.date && (
               <span className="tooltip week-tip">
-                <span className="tooltip-title">{duration(d.totals.at_desk)} at desk</span>
+                <span className="tooltip-title">
+                  {dense && `${date.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })} · `}
+                  {duration(d.totals.at_desk)} at desk
+                </span>
                 {STACK.map((m) => (
                   <span className="tooltip-row" key={m}>
                     <span className={`swatch mode-${m}`} />

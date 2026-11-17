@@ -79,8 +79,10 @@ def replay_session(session: dict, p: Params = Params(), trace: list | None = Non
             close(e["t"])
             segments.append({"session_id": sid, "mode": e["mode"], "coding": e["coding"], "start": e["t"], "end": None, "gap": False})
         if trace is not None:
-            trace.append({"id": obs["id"], "t": obs["t"], "mode": state.mode, "coding": state.coding,
-                          "rule": engine.fuse(obs, p).rule, "scores": state.scores})
+            f = engine.fuse(obs, p)
+            # `verdict` is what this one frame says on its own, before smoothing; None when it says nothing.
+            trace.append({"id": obs["id"], "t": obs["t"], "mode": state.mode, "coding": state.coding, "rule": f.rule,
+                          "verdict": max(f.scores, key=f.scores.get) if f.scores else None, "scores": state.scores})
         prev_t = obs["t"]
 
     end = session["end"]
@@ -133,8 +135,49 @@ def reliability(points: list[tuple[float, bool]], bins: int = 10) -> dict:
     return {"n": len(points), "ece": ece if points else None, "bins": out}
 
 
+WEIGHT_CAP_S = 60.0
+
+
+def frame_weights(observations: list[dict]) -> list[float]:
+    """Seconds of the session each observation stands for: half the gap to each neighbour, each gap capped.
+    Frames come every 2.5 s around movement and every 25 s when nothing changes, so counting frames equally
+    over-counts moments of change; weighting by time undoes that."""
+    ts = [o["t"] for o in observations]
+    out = []
+    for i, t in enumerate(ts):
+        before = min(t - ts[i - 1], WEIGHT_CAP_S) if i else 0.0
+        after = min(ts[i + 1] - t, WEIGHT_CAP_S) if i + 1 < len(ts) else 0.0
+        out.append((before + after) / 2 or 1.0)
+    return out
+
+
+def switch_delays(trace: list[dict]) -> list[float]:
+    """For each mode switch in one session's trace: seconds from the first frame whose own verdict disagreed
+    with the mode (in the unbroken run leading up to the switch) until the mode changed."""
+    delays, diverged_at, prev = [], None, None
+    for tr in trace:
+        if prev is not None and tr["mode"] != prev:
+            delays.append(tr["t"] - diverged_at if diverged_at is not None else 0.0)
+            diverged_at = None
+        if tr["verdict"] is not None:
+            if tr["verdict"] == tr["mode"]:
+                diverged_at = None
+            elif diverged_at is None:
+                diverged_at = tr["t"]
+        prev = tr["mode"]
+    return delays
+
+
+def quantile(values: list[float], q: float) -> float | None:
+    if not values:
+        return None
+    values = sorted(values)
+    return values[min(len(values) - 1, round(q * (len(values) - 1)))]
+
+
 def score_labels(conn: sqlite3.Connection, p: Params = Params(), sampled: str | None = None) -> dict:
-    """Accuracy against hand labels: the fused engine vs the camera's activity answer alone.
+    """Accuracy against hand labels, three ways: the engine's final (smoothed) mode, each frame's own verdict
+    before smoothing, and the camera's activity answer alone.
 
     `sampled` keeps only labels picked that way ("random" gives an unbiased headline number).
     Labels marked "skip" (frame too unclear to judge) are left out.
@@ -145,16 +188,19 @@ def score_labels(conn: sqlite3.Connection, p: Params = Params(), sampled: str | 
         for r in conn.execute("SELECT observation_id, mode, sampled FROM labels")
         if r["mode"] != "skip" and (sampled is None or r["sampled"] == sampled)
     }
-    pairs = []  # (truth, fused, camera)
+    pairs = []  # (truth, fused, camera, verdict, weight)
     activity_points, person_points = [], []
+    delays: list[float] = []
     for session in load(conn):
         trace: list = []
         replay_session(session, p, trace)
-        for obs, tr in zip(session["observations"], trace):
+        delays += switch_delays(trace)
+        weights = frame_weights(session["observations"])
+        for obs, tr, w in zip(session["observations"], trace, weights):
             if obs["id"] not in labels:
                 continue
             truth = labels[obs["id"]]
-            pairs.append((truth, tr["mode"], engine.camera_mode(obs)))
+            pairs.append((truth, tr["mode"], engine.camera_mode(obs), tr["verdict"], w))
             if obs["ok"]:
                 activity_points.append((max(obs["activity"].values()), engine.camera_mode(obs) == truth))
                 person_points.append((obs["nouls"]["person_present"], truth != "away"))
@@ -178,16 +224,34 @@ def score_labels(conn: sqlite3.Connection, p: Params = Params(), sampled: str | 
                     "recall": hit / support if support else None,
                     "precision": hit / predicted if predicted else None,
                 }
+        # Time-weighted: each frame counts for the seconds it stands for. The interval uses the effective
+        # sample size, which is smaller than the frame count when a few frames carry most of the time.
+        total = sum(pair[4] for pair in pairs)
+        right = sum(pair[4] for pair in pairs if pair[idx] == pair[0])
+        n_eff = total * total / sum(pair[4] ** 2 for pair in pairs) if pairs else 0.0
         return {
             "accuracy": correct / len(pairs) if pairs else None,
             "interval": wilson(correct, len(pairs)),
+            "weighted_accuracy": right / total if pairs else None,
+            "weighted_interval": wilson(right / total * n_eff, n_eff) if pairs else None,
             "confusion": confusion,
             "per_mode": per_mode,
         }
 
+    wrong = [pair for pair in pairs if pair[1] != pair[0]]
     return {
         "n": len(pairs),
         "fused": summarize(1),
         "camera": summarize(2),
+        "verdict": summarize(3),
+        # Why the final mode was wrong: the frame's own verdict was right and the smoothed mode hadn't caught
+        # up ("lag"), or the verdict itself was wrong ("evidence"). "rescued" is smoothing fixing a bad frame.
+        "misses": {
+            "lag": sum(pair[3] == pair[0] for pair in wrong),
+            "evidence": sum(pair[3] != pair[0] for pair in wrong),
+            "rescued": sum(pair[1] == pair[0] and pair[3] != pair[0] for pair in pairs),
+        },
+        # Label-free, over every session: how long the mode takes to follow a change in the evidence.
+        "reaction": {"switches": len(delays), "median_s": quantile(delays, 0.5), "p90_s": quantile(delays, 0.9)},
         "calibration": {"activity": reliability(activity_points), "person_present": reliability(person_points)},
     }

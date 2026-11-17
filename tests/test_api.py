@@ -44,7 +44,7 @@ def test_labeling_round_trip(client):
     oid = first["item"]["id"]
     assert client.get(f"/api/thumb/{oid}").status_code == 200
     assert client.post("/api/label", json={"observation_id": oid, "mode": "computer", "sampled": "random"}).status_code == 200
-    assert client.get("/api/label/summary").json() == {"counts": {"computer": 1}, "labeled": 1, "remaining": 2}
+    assert client.get("/api/label/summary").json() == {"counts": {"computer": 1}, "labeled": 1, "remaining": 2, "target": config.LABEL_TARGET}
     assert client.get("/api/label/next?strategy=balanced").json()["item"]["id"] != oid
     acc = client.get("/api/accuracy").json()
     assert acc["n"] == 1 and acc["fused"]["accuracy"] == 1.0
@@ -78,3 +78,23 @@ def test_live_lists_newest_first_with_the_engine_verdict(client):
     first, second = d["observations"]
     assert first["t"] > second["t"]
     assert first["mode"] == "computer" and first["coding"] and first["rule"] == "os" and first["has_thumb"]
+
+
+def test_days_totals_and_the_finished_day_cache(client):
+    days = client.get("/api/days?n=3&until=2026-11-15").json()
+    assert [d["date"] for d in days] == ["2026-11-13", "2026-11-14", "2026-11-15"]
+    assert all(set(d["totals"]) >= {"computer", "coding", "tracked", "at_desk"} for d in days)
+    assert all((str(api.db_path()), d, api.Params()) in api._DAY_TOTALS for d in map(api.date.fromisoformat, ("2026-11-13", "2026-11-14")))
+    # The second request is answered from the cache and must say the same thing.
+    assert client.get("/api/days?n=3&until=2026-11-15").json() == days
+    # Other thresholds are a different question, not a cache hit.
+    assert client.get("/api/days?n=1&until=2026-11-14&tau_s=5").status_code == 200
+    assert client.get("/api/days?n=401").status_code == 400
+
+
+def test_accuracy_reports_verdict_misses_and_reaction(client):
+    client.post("/api/label", json={"observation_id": 1, "mode": "computer"})
+    acc = client.get("/api/accuracy").json()
+    assert acc["verdict"]["accuracy"] == 1.0 and acc["fused"]["weighted_accuracy"] == 1.0
+    assert acc["misses"] == {"lag": 0, "evidence": 0, "rescued": 0}
+    assert acc["reaction"] == {"switches": 0, "median_s": None, "p90_s": None}

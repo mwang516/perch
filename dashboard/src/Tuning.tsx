@@ -38,7 +38,8 @@ export function Tuning({ defaults, overrides, onChange }: Props) {
         {changed.length > 0 && <span className="badge">{changed.length} changed, not saved</span>}
       </summary>
       <p className="hint">
-        Changes apply to this page only. To keep them, copy the values into <code>Params</code> in <code>engine.py</code>.
+        Changes apply to this page only. To keep them, put them in an <code>[engine]</code> table in{" "}
+        <code>settings.toml</code> and restart Perch.
       </p>
       <div className="tuning-grid">
         {Object.entries(defaults).map(([name, def]) => (

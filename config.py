@@ -1,4 +1,9 @@
+"""Defaults for everything that can be tuned. Personal values (which camera, which apps count as games,
+the gesture keystroke, engine thresholds) belong in settings.toml, which is not committed: copy
+settings.example.toml and edit it. The loader is at the bottom of this file."""
+
 import os
+import tomllib
 from pathlib import Path
 
 BASE_DIR = Path(__file__).parent
@@ -12,8 +17,9 @@ PRUNE_INTERVAL_S = 3600
 
 CHROME_APP = "Google Chrome"
 
-# The spare iPhone, named "Perch" so the main phone ("Matt Camera") is never opened by mistake.
-CAMERA_NAME = "Perch Camera"
+# The exact name of the camera to open, as macOS lists it (`python check.py` prints the names). Nothing is
+# opened until this is set, so the wrong camera (a main phone, the built-in one) is never used by mistake.
+CAMERA_NAME = ""
 CAMERA_RETRY_S = 3
 CAMERA_STALL_S = 5
 # The camera gone for longer than this (awake time) ends the session; shorter dropouts stay inside it.
@@ -48,9 +54,9 @@ CHANGE_THUMB_SIZE = (64, 48)
 FAKE_DB_PATH = BASE_DIR / "fake.db"
 
 # App → meaning map for the mode engine. Trusted only while the Mac has recent input.
-GAME_APPS = {"osu!", "VMware Fusion"}
-CODING_APPS = {"Cursor", "Terminal", "iTerm2"}
-CODING_DOMAINS = {"leetcode.com", "github.com"}
+GAME_APPS = {"Steam"}
+CODING_APPS = {"Cursor", "Code", "Xcode", "Terminal", "iTerm2", "Ghostty", "Warp"}
+CODING_DOMAINS = {"github.com", "gitlab.com", "stackoverflow.com", "leetcode.com"}
 
 # Where the menu bar app serves the dashboard (the built copy in dashboard/dist).
 DASHBOARD_PORT = 8765
@@ -59,13 +65,81 @@ DASHBOARD_PORT = 8765
 GESTURES_ENABLED = False
 # Gesture → action. Gestures: Closed_Fist, Open_Palm, Pointing_Up, Thumb_Down, Thumb_Up, Victory, ILoveYou.
 # Actions: play_pause, next_track, previous_track, mic_mute, volume_up, volume_down, keystroke.
-# Pointing_Up is a raised index finger. It presses GESTURE_KEYSTROKE, meant for Discord's Toggle Mute keybind.
-GESTURE_ACTIONS = {"Pointing_Up": "keystroke", "Thumb_Up": "play_pause"}
+# Pointing_Up is a raised index finger. "keystroke" presses GESTURE_KEYSTROKE.
+GESTURE_ACTIONS = {"Thumb_Up": "play_pause"}
 GESTURE_HOLD_S = 0.5  # the pose must be held this long
 GESTURE_COOLDOWN_S = 2.0  # and at least this long must pass between two actions
 GESTURE_MIN_SCORE = 0.6
 GESTURE_FPS = 8
 # Part of the frame the recognizer looks at, as fractions (x0, y0, x1, y1); None for the whole frame.
 GESTURE_REGION = None
-# For the "keystroke" action: (key, modifiers). Must match the Toggle Mute keybind set in Discord.
+# For the "keystroke" action: (key, modifiers), e.g. the Toggle Mute keybind set in a voice chat app.
 GESTURE_KEYSTROKE = ("m", ["command", "shift"])
+
+# Notifications when nothing is being recorded (lifecycle.Watchdog). They wait until the Mac is in use.
+NOTIFICATIONS = True
+ALERT_CAMERA_S = 120  # the camera missing for this long
+ALERT_PAUSED_S = 3600  # paused "until I resume" for this long
+ALERT_PERMISSION_S = 15  # camera access still not allowed this long after starting
+ALERT_JEV_FAILURES = 10  # this many failed Jev calls in a row
+ALERT_REPEAT_S = 3600  # remind again this often while the problem lasts
+ALERT_AT_MAC_IDLE_S = 120  # "in use" means keyboard or mouse input within this long
+
+# How many labels the Label page counts towards. About 300 pins accuracy down to roughly ±3.5 points.
+LABEL_TARGET = 300
+
+# Overrides for engine.Params, by field name (settings.toml: an [engine] table).
+ENGINE: dict = {}
+
+
+# ---- settings.toml ----
+
+# PERCH_SETTINGS points at another settings file (tests use an empty one).
+SETTINGS_PATH = Path(os.environ.get("PERCH_SETTINGS") or BASE_DIR / "settings.toml")
+# Derived or internal values that a settings file can't change.
+_FIXED = {"BASE_DIR", "DB_PATH", "THUMBS_DIR", "FAKE_DB_PATH", "SETTINGS_PATH", "SETTINGS_PROBLEMS"}
+SETTINGS_PROBLEMS: list[str] = []
+
+
+def _coerce(name: str, default, value):
+    """A TOML value in the shape of the default it replaces. TOML has no sets or tuples, so lists stand in."""
+    number = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
+    if default is None:
+        return value
+    if isinstance(default, set) and isinstance(value, list):
+        return set(value)
+    if isinstance(default, tuple) and isinstance(value, list):
+        return tuple(value)
+    if number(default) and number(value):
+        return value
+    if not isinstance(value, type(default)):
+        raise TypeError(f"{name.lower()} should be {type(default).__name__}, not {type(value).__name__}")
+    return value
+
+
+def load_settings(path: Path, into: dict) -> list[str]:
+    """Applies a settings file over the defaults in `into` and returns what was wrong with it. A bad value
+    is reported and skipped rather than stopping the app: the default stays in force."""
+    if not path.is_file():
+        return []
+    try:
+        with open(path, "rb") as f:
+            data = tomllib.load(f)
+    except (OSError, tomllib.TOMLDecodeError) as e:
+        return [f"{path.name} could not be read: {e}"]
+    problems = []
+    for key, value in data.items():
+        name = key.upper()
+        if name in _FIXED or not name.isupper() or name.startswith("_") or name not in into:
+            problems.append(f"{path.name}: unknown setting '{key}'")
+            continue
+        try:
+            into[name] = _coerce(name, into[name], value)
+        except TypeError as e:
+            problems.append(f"{path.name}: {e}")
+    return problems
+
+
+SETTINGS_PROBLEMS = load_settings(SETTINGS_PATH, globals())
+for _problem in SETTINGS_PROBLEMS:
+    print(f"settings: {_problem}")

@@ -1,0 +1,33 @@
+# Copy this file to settings.toml and edit it. settings.toml is yours and is never committed.
+# Every key overrides a default in config.py (same name, lower case); the ones below are the ones most
+# people need. Run `python check.py` to see whether the setup is complete. Restart Perch after editing.
+
+# Required. The exact name of the camera to watch the desk with, as macOS lists it.
+# `python check.py` prints the names it can see. For an iPhone used as a Continuity Camera the name is
+# "<iPhone name> Camera".
+camera_name = ""
+
+# Frontmost apps that count as gaming, and as coding. Names as they appear in the menu bar.
+game_apps = ["Steam"]
+coding_apps = ["Cursor", "Code", "Xcode", "Terminal", "iTerm2", "Ghostty", "Warp"]
+# Chrome tabs on these domains also count as coding.
+coding_domains = ["github.com", "gitlab.com", "stackoverflow.com", "leetcode.com"]
+
+# Notifications when nothing is being recorded (camera gone, paused for a long time, Jev failing).
+notifications = true
+
+# Optional cap on Jev input tokens per day. 48000000 is about $2. Leave out for no cap.
+# daily_token_budget = 48000000
+
+# Hand gestures. Try them first with `python gestures.py` (prints only), then turn them on.
+gestures_enabled = false
+# Gestures: Closed_Fist, Open_Palm, Pointing_Up, Thumb_Down, Thumb_Up, Victory, ILoveYou.
+# Actions: play_pause, next_track, previous_track, mic_mute, volume_up, volume_down, keystroke.
+gesture_actions = { Thumb_Up = "play_pause" }
+# What the "keystroke" action presses: [key, [modifiers]].
+gesture_keystroke = ["m", ["command", "shift"]]
+
+# Engine thresholds, by the names shown in the dashboard's tuning panel. Try values there first.
+# [engine]
+# tau_s = 30
+# min_dwell_s = 30

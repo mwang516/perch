@@ -5,6 +5,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import config
 import db
+import lifecycle
 from lifecycle import SessionTracker
 
 
@@ -80,3 +81,38 @@ def test_live_mode_follows_the_engine():
     m.reset()
     assert not m.away
     assert m.update({**obs, "idle_s": 1.0}, {"ok": False, "error": "x"}) == "computer"
+
+
+# --- watchdog: when to say that nothing is being recorded ---
+
+def test_watchdog_waits_for_the_delay_then_repeats():
+    w = lifecycle.Watchdog()
+    assert w.check("camera", 0, True) is None
+    assert w.check("camera", config.ALERT_CAMERA_S - 1, True) is None
+    assert w.check("camera", config.ALERT_CAMERA_S, True) == "camera"
+    assert w.check("camera", config.ALERT_CAMERA_S + 60, True) is None
+    assert w.check("camera", config.ALERT_CAMERA_S + config.ALERT_REPEAT_S, True) == "camera"
+
+
+def test_watchdog_is_quiet_while_recording_and_resets_when_the_problem_changes():
+    w = lifecycle.Watchdog()
+    assert w.check(None, 0, True) is None
+    assert w.check("camera", 100, True) is None
+    assert w.check(None, 150, True) is None  # the camera came back before the delay ran out
+    assert w.check("camera", 200, True) is None
+    assert w.check("camera", 200 + config.ALERT_CAMERA_S - 1, True) is None
+    assert w.lasted(260) == 60 and lifecycle.Watchdog().lasted(260) == 0
+
+
+def test_watchdog_holds_the_notice_until_someone_is_at_the_mac():
+    w = lifecycle.Watchdog()
+    w.check("camera", 0, False)
+    assert w.check("camera", 10_000, False) is None
+    assert w.check("camera", 10_001, True) == "camera"
+
+
+def test_watchdog_reports_failing_jev_calls_at_once_and_a_long_pause_late():
+    w = lifecycle.Watchdog()
+    assert w.check("jev", 5, True) == "jev"
+    assert w.check("paused", 6, True) is None
+    assert w.check("paused", 6 + config.ALERT_PAUSED_S, True) == "paused"

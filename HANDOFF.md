@@ -20,7 +20,7 @@ Goal: a genuinely useful personal tool **and a resume project**. Resume strength
 
 ## 2. Status and immediate next steps
 
-**Last updated:** 2026-11-14.
+**Last updated:** 2026-11-17.
 
 **Built:**
 
@@ -28,20 +28,30 @@ Goal: a genuinely useful personal tool **and a resume project**. Resume strength
 |---|---|---|
 | 1–2. Camera spot test, accuracy test | Done on the original side spot: 98% activity accuracy on the test clips. **The live camera angle is different** (see below). | `test/` (gitignored) |
 | 4. Core loop: capture → sampler → Jev → SQLite | Done and running on real data since 2026-11-14. | `desk.py`, `camera.py`, `sampler.py`, `jev.py`, `signals.py`, `db.py`, `questions.py` |
-| 5. Mode engine and replay harness | Built and unit-tested. **Thresholds are untuned**: nothing has been tuned on real data yet. | `engine.py`, `replay.py`, `tests/` |
-| 6. Sessions and lifecycle | Camera-tied sessions, clean shutdown, pause/resume. | `lifecycle.py`, `desk.py` |
-| 7. Dashboard: day timeline, totals and a live view | Built. | `api.py`, `dashboard/` |
+| 5. Mode engine and replay harness | Built and unit-tested. One rule added from the first labels (camera override, §8.1 4b). **Smoothing is untuned.** | `engine.py`, `replay.py`, `tests/` |
+| 6. Sessions and lifecycle | Camera-tied sessions, clean shutdown, timed pause, notifications when nothing is being recorded. | `lifecycle.py`, `desk.py` |
+| 7. Dashboard: day timeline, totals, trends over 7/30/90 days and a live view | Built. | `api.py`, `dashboard/` |
 | 8. Gestures | Built, **switched off, recognition untested** against the real camera. | `gestures.py` |
-| 9. Evaluation: labeling UI, accuracy page | Built and checked against synthetic labels. No real labels yet. | `api.py`, `dashboard/src/Label.tsx`, `Accuracy.tsx` |
-| 10. Menu bar app, start at login | Built, **not installed**. Camera permission under `Perch.app` is untested. | `menubar.py`, `alwayson/` |
+| 9. Evaluation: labeling UI, accuracy page | Built. 96 real labels so far (target 300), all from 2026-11-14. | `api.py`, `dashboard/src/Label.tsx`, `Accuracy.tsx` |
+| 10. Menu bar app, start at login | Installed and running since 2026-11-14; camera permission works under `Perch.app`. | `menubar.py`, `alwayson/` |
 
 **Not built:** the webcam and printed mount (3), plug-to-start for a specific USB webcam, a monitor mask, README numbers (they need real labels).
 
-**Camera as running now.** The spare iPhone over Continuity Camera, named "Perch" so it appears as **"Perch Camera"** (`config.CAMERA_NAME`); the main phone is "Matt Camera" and is never opened. It sits to the right of the desk looking across the keyboard: torso, arms and lap are in frame on the left, the chair itself is not, and only the bottom edge of the monitor shows. This is **not** the angle the 98% accuracy test used, so the question wording is unverified here until frames are labeled. The iPad goes where the keyboard is.
+**Camera as running now.** The spare iPhone over Continuity Camera, named "Perch" so it appears as **"Perch Camera"** (`camera_name` in `settings.toml`); the main phone is "Matt Camera" and is never opened. It sits to the right of the desk looking across the keyboard: torso, arms and lap are in frame on the left, the chair itself is not, and only the bottom edge of the monitor shows. This is **not** the angle the 98% accuracy test used, so the question wording is unverified here until frames are labeled. The iPad goes where the keyboard is.
 
 **First real data (2026-11-14, about 6 minutes, all computer use):** answers look right (`computer` 0.96–1.0, `person_present` 0.73–0.87, `camera_ok` 0.96), 154 ms mean latency, 4,398 tokens per call. The sampler is busy at this angle: ordinary typing scores 8–11.5 against a motion threshold of 8, so the fast window is almost always open (about 1,200 calls per hour, roughly $0.22 per hour). **`MOTION_THRESHOLD` needs raising once there is data that includes leaving the desk**, so the real-change scores are known.
 
+**First labels (2026-11-14, 89 scored, mostly one evening of deliberate switching):** final mode 76% by frame and 79% by time; each frame's own verdict 87%; camera alone 89%. Of the 21 misses, 11 were the mode being slow to follow a correct frame and 10 were misread frames. The mode takes a median 24 s to follow a change (90% within 31 s). Smoothing was deliberately left alone: rapid switching overstates the lag, so decide after labels from a normal evening. About half the misread frames are "other" seen as "computer" because the camera sees hands and desk but not the head; a view with head and upper body would help. Label rule agreed with Matthew: empty chair is away; in the chair but not on the computer is other, whichever way he faces.
+
+**No data since 2026-11-14 evening:** the menu bar app has been running but "Perch Camera" has not been visible to the Mac (checked 2026-11-17).
+
 **How it behaves now** (where this differs from the plan in the later sections, this wins):
+
+- **Settings:** `config.py` holds generic defaults only. Everything personal (camera name, game and coding apps, gesture mapping and keystroke, engine thresholds under `[engine]`) lives in `settings.toml`, which is gitignored; `settings.example.toml` is the committed template. Bad or unknown keys are reported and skipped. `PERCH_SETTINGS` points at another file; tests set it to an empty one. `python check.py` reports what is missing. **Still personal and in the code:** the Jev questions in `questions.py` describe this desk's own gear (purple controllers, pen tablet, Switch), so another user needs their own wording.
+- **Pause:** from the menu, for 30 minutes, 1 hour, 2 hours or until resumed. A timed pause resumes by itself (wall-clock, so it also ends across sleep). A pause does not survive a restart.
+- **Not-recording notices (`lifecycle.Watchdog`):** the menu bar shows words beside the icon ("Paused til 5:30", "No camera", "No camera access", "Jev down") and the icon fades while paused. A macOS notification (via `osascript`) follows after the camera has been missing 2 minutes, an open-ended pause has lasted an hour, or 10 Jev calls in a row failed. Delays count awake time, notices wait until there was input in the last 2 minutes, and repeat hourly.
+- **Accuracy is scored three ways** (`replay.score_labels`): the final smoothed mode, each frame's own verdict before smoothing, and the camera alone; each by frame and by time (a frame weighs half the gap to each neighbour, gaps capped at 60 s). Misses are split into "slow to react" and "misread". Reaction time is label-free: from the first frame that disagreed with the mode to the switch.
+- **Finished days are cached** in the API process by (database, day, thresholds), so the 90-day Trends view replays only days it hasn't seen.
 
 - **Jev questions:** five, not four (`controllers_out` added). Handheld Switch play was added to the `gaming` criterion on 2026-11-14, before collection started; that wording is untested. The final wording is in `questions.py`, not §6.
 - **Jev client:** retries stay off, except that a dropped connection gets one instant retry. Timeouts and 429s fail the observation. Request timeout 3 s. After a failed observation the sampler sends one fresh frame about 2.5 s later (trigger `retry`). Any other exception from the call is logged as a failed observation.
@@ -75,6 +85,7 @@ npm --prefix dashboard run build                  # build the dashboard so the A
 alwayson/install.sh                               # menu bar app + start at login (stop desk.py first)
 alwayson/restart.sh                               # restart the menu bar app after changing code, config or the icon
 .venv/bin/python gestures.py --download           # fetch the gesture model; then `gestures.py` to try it
+.venv/bin/python check.py                         # setup check: settings, camera, API key, dashboard build
 ```
 
 `PERCH_DB=/path/to.db` points the agent and the API at another database.
@@ -85,9 +96,9 @@ alwayson/restart.sh                               # restart the menu bar app aft
 2. Raise `MOTION_THRESHOLD` from the logged change scores (Stats page: why frames were sent).
 3. Label a few hundred frames on the Label page, picked at random.
 4. Read the Accuracy page. If `person_present` or `gaming` is weak at this angle, reword the questions and re-check.
-5. Tune the engine thresholds with the panel on the Day and Accuracy pages, then copy the values into `Params` in `engine.py`.
-6. Try gestures in print-only mode, choose the mapping, then set `GESTURES_ENABLED`.
-7. Run `alwayson/install.sh` to move from the terminal to the menu bar app.
+5. Tune the engine thresholds with the panel on the Day and Accuracy pages (smoothing first: see the lag/misread split), then put the values under `[engine]` in `settings.toml`.
+6. Try gestures in print-only mode, then set `gestures_enabled = true` in `settings.toml`.
+7. For release to other people: make the Jev questions configurable per desk, and decide where the database and settings live outside the repo.
 8. Fill the README numbers, then the webcam, printed mount and bird cover (§12).
 
 ---

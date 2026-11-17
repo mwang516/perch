@@ -4,6 +4,13 @@ import { type Accuracy, fetchAccuracy, MODE_LABEL, type Mode, MODES, type Reliab
 
 const pct = (x: number | null | undefined, digits = 1) => (x == null ? "–" : `${(x * 100).toFixed(digits)}%`);
 
+const secs = (v: number | null) => (v == null ? "–" : `${Math.round(v)} s`);
+const ROWS = [
+  ["fused", "Final mode"],
+  ["verdict", "Each frame on its own"],
+  ["camera", "Camera alone"],
+] as const;
+
 function Headline({ title, note, s }: { title: string; note: string; s: Scored }) {
   return (
     <div className="tile">
@@ -120,7 +127,7 @@ export function AccuracyPage({ query }: { query: string }) {
 
   if (error) return <p className="error">Couldn't load accuracy: {error}</p>;
   if (!data) return null;
-  const gain = data.fused.accuracy != null && data.camera.accuracy != null ? data.fused.accuracy - data.camera.accuracy : null;
+  const missed = data.misses.lag + data.misses.evidence;
   const modes = MODES.filter((m): m is Mode => !!data.fused.per_mode[m]?.support);
   return (
     <>
@@ -138,14 +145,85 @@ export function AccuracyPage({ query }: { query: string }) {
       ) : (
         <>
           <section className="tiles">
-            <Headline title="Camera + Mac signals" note="" s={data.fused} />
+            <Headline title="Final mode" note="" s={data.fused} />
+            <Headline title="Each frame on its own" note="" s={data.verdict} />
             <Headline title="Camera alone" note="" s={data.camera} />
             <div className="tile">
-              <div className="tile-label">Gain from fusing</div>
-              <div className="tile-value">{gain == null ? "–" : `${gain >= 0 ? "+" : ""}${(gain * 100).toFixed(1)} pts`}</div>
-              <div className="tile-note">same frames, same labels</div>
+              <div className="tile-label">Time to notice a change</div>
+              <div className="tile-value">{secs(data.reaction.median_s)}</div>
+              <div className="tile-note">
+                {data.reaction.switches > 0
+                  ? `typical; 9 in 10 within ${secs(data.reaction.p90_s)} · ${data.reaction.switches} switches`
+                  : "no mode switches recorded yet"}
+              </div>
             </div>
           </section>
+
+          <div className="columns">
+            <section className="card">
+              <h3>Counted by frame and by time</h3>
+              <table>
+                <thead>
+                  <tr>
+                    <th />
+                    <th className="num">By frame</th>
+                    <th className="num">By time</th>
+                    <th className="num">95% interval (time)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {ROWS.map(([key, name]) => (
+                    <tr key={key}>
+                      <td>{name}</td>
+                      <td className="num">{pct(data[key].accuracy)}</td>
+                      <td className="num">{pct(data[key].weighted_accuracy)}</td>
+                      <td className="num">
+                        {data[key].weighted_interval
+                          ? `${pct(data[key].weighted_interval[0], 0)} to ${pct(data[key].weighted_interval[1], 0)}`
+                          : "–"}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <p className="hint">
+                Frames are saved every few seconds around movement and every 25 seconds otherwise, so counting frames
+                equally over-counts moments of change. "By time" weights each frame by the seconds it stands for, which
+                is closer to how the day's totals are affected.
+              </p>
+            </section>
+            <section className="card">
+              <h3>Why the final mode was wrong</h3>
+              {missed === 0 ? (
+                <p className="empty">No misses among the labeled frames.</p>
+              ) : (
+                <table>
+                  <tbody>
+                    <tr>
+                      <td>
+                        <b>Slow to react.</b> The frame itself was read correctly, but the mode hadn't switched yet.
+                      </td>
+                      <td className="num">{data.misses.lag}</td>
+                    </tr>
+                    <tr>
+                      <td>
+                        <b>Misread.</b> The frame itself was judged wrongly, so reacting faster wouldn't help.
+                      </td>
+                      <td className="num">{data.misses.evidence}</td>
+                    </tr>
+                    <tr className="foot-row">
+                      <td>Misread frames that smoothing covered up (counted as correct)</td>
+                      <td className="num">{data.misses.rescued}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              )}
+              <p className="hint">
+                Shorter smoothing (tau_s and min_dwell_s in the tuning panel) trades the first row against more
+                flicker. The second row needs better questions, rules or camera angle.
+              </p>
+            </section>
+          </div>
 
           <section className="card">
             <h3>Recall by mode</h3>
@@ -154,7 +232,8 @@ export function AccuracyPage({ query }: { query: string }) {
                 <tr>
                   <th>Mode</th>
                   <th className="num">Labeled frames</th>
-                  <th className="num">Camera + Mac</th>
+                  <th className="num">Final mode</th>
+                  <th className="num">Each frame</th>
                   <th className="num">Camera alone</th>
                 </tr>
               </thead>
@@ -164,6 +243,7 @@ export function AccuracyPage({ query }: { query: string }) {
                     <td>{MODE_LABEL[m]}</td>
                     <td className="num">{data.fused.per_mode[m].support}</td>
                     <td className="num">{pct(data.fused.per_mode[m].recall)}</td>
+                    <td className="num">{pct(data.verdict.per_mode[m]?.recall)}</td>
                     <td className="num">{pct(data.camera.per_mode[m]?.recall)}</td>
                   </tr>
                 ))}
@@ -173,7 +253,7 @@ export function AccuracyPage({ query }: { query: string }) {
 
           <div className="columns">
             <section className="card">
-              <h3>Confusion: camera + Mac signals</h3>
+              <h3>Confusion: final mode</h3>
               <Confusion s={data.fused} />
             </section>
             <section className="card">

@@ -31,12 +31,17 @@ agent (desk.py) ── sampler decides when a frame is worth sending
 
 ## Running it
 
-Requires macOS, Python 3.14 in `.venv`, and Node 20+. Put `TYPESAFE_API_KEY=...` in `.env`.
+Requires macOS, Python 3.14 in `.venv`, and Node 20+.
 
 ```bash
 .venv/bin/python -m pip install -r requirements.txt
 npm --prefix dashboard install
+cp .env.example .env                     # then put your TypeSafe key in it
+cp settings.example.toml settings.toml   # then set camera_name
+.venv/bin/python check.py                # says what is still missing, and lists the cameras it can see
 ```
+
+`settings.toml` holds everything personal to one desk: which camera to open, which apps count as games or coding, the gesture keystroke, and any engine thresholds. It is not committed. Every key overrides a default of the same name in `config.py`.
 
 Start the agent from a terminal that has camera permission:
 
@@ -56,20 +61,23 @@ Then open http://localhost:8765.
 | Page | What it shows |
 |---|---|
 | Day | Timeline, totals per mode, coding time, the week |
+| Trends | 7, 30 or 90 days: totals against the period before, each day, averages by weekday, CSV export |
 | Live | The newest frames, Jev's answers, and which rule decided each mode; refreshes every 3 s |
-| Label | Hand-label saved frames with keys 1–5; Jev's answers are hidden |
-| Accuracy | Fused vs camera-only accuracy, confusion matrices, calibration curves |
+| Label | Hand-label saved frames with keys 1–5, towards a target of 300; Jev's answers are hidden |
+| Accuracy | Final mode vs each frame's own verdict vs camera alone, by frame and by time; why misses happened; reaction time; confusion matrices; calibration |
 | Stats | Latency, cost, failures, and why frames were sent |
 
-The Day and Accuracy pages have an engine-threshold panel for trying values before committing them to `engine.py`.
+The Day, Trends, Live and Accuracy pages have an engine-threshold panel for trying values before keeping them in an `[engine]` table in `settings.toml`.
 
 ## Always on
 
 `alwayson/install.sh` builds `~/Applications/Perch.app`, a menu bar app that runs the agent and the dashboard, and registers it to start at login. `alwayson/uninstall.sh` removes it. The agent stays dormant, logging nothing, whenever the camera is missing.
 
+The menu has Pause (for 30 minutes, 1 hour, 2 hours, or until resumed), Open dashboard, Restart and Quit. Whenever nothing is being recorded, the menu bar says so in words beside the icon ("Paused til 5:30", "No camera"), and a notification follows once the camera has been missing for two minutes, an open-ended pause has lasted an hour, or ten Jev calls in a row have failed. Notifications wait until the Mac is in use and repeat hourly; `notifications = false` in `settings.toml` turns them off.
+
 ## Gestures
 
-Off by default. `gestures.py` maps MediaPipe hand gestures to actions (play/pause, track skip, mic mute, volume, a keystroke). See the gesture settings in `config.py`.
+Off by default. `gestures.py` maps MediaPipe hand gestures to actions (play/pause, track skip, mic mute, volume, a keystroke). See the gesture settings in `settings.example.toml`.
 
 ## Results
 
@@ -83,7 +91,8 @@ To be filled from the Accuracy and Stats pages once real frames are labeled: acc
 | `camera.py`, `sampler.py`, `jev.py`, `signals.py` | Capture, when to send, the Jev call, Mac signals |
 | `questions.py` | The Jev questions and frame prep |
 | `engine.py`, `replay.py` | Mode engine and replay over logged observations |
-| `lifecycle.py` | Sessions, live mode, token budget |
+| `lifecycle.py` | Sessions, live mode, token budget, the not-recording watchdog |
+| `config.py`, `settings.example.toml`, `check.py` | Defaults, the personal settings file that overrides them, and the setup check |
 | `db.py` | SQLite schema and writes |
 | `api.py`, `dashboard/` | API and dashboard |
 | `menubar.py`, `alwayson/` | Menu bar app and installer |

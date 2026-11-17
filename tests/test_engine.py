@@ -36,7 +36,7 @@ def test_recent_input_uses_the_app():
     assert engine.fuse(obs(0, app="Cursor")).scores == {"computer": 1.0}
     assert engine.fuse(obs(0, app="Cursor")).coding is True
     assert engine.fuse(obs(0, app="Discord")).coding is False
-    assert engine.fuse(obs(0, app="osu!")).scores == {"gaming": 1.0}
+    assert engine.fuse(obs(0, app="Steam")).scores == {"gaming": 1.0}
 
 
 def test_coding_domains_only_count_in_chrome():
@@ -207,3 +207,52 @@ def test_reliability_bins_and_error():
     bad = replay.reliability([(0.95, True), (0.95, False)])
     assert abs(bad["ece"] - 0.45) < 1e-9
     assert replay.reliability([])["ece"] is None
+
+
+# --- fairer scoring ---
+
+def test_frame_weights_follow_the_time_each_frame_stands_for():
+    # Three quick frames then a long quiet stretch: the last frames carry the time, capped at 60 s a gap.
+    w = replay.frame_weights([{"t": t} for t in (0, 2, 4, 29, 529)])
+    assert w == [1.0, 2.0, 13.5, 42.5, 30.0]
+    assert replay.frame_weights([{"t": 5}]) == [1.0]
+
+
+def test_switch_delay_runs_from_the_first_disagreeing_frame():
+    trace = [
+        {"t": 0, "mode": "computer", "verdict": "computer"},
+        {"t": 10, "mode": "computer", "verdict": "other"},
+        {"t": 20, "mode": "computer", "verdict": "computer"},  # a blip: the clock starts over
+        {"t": 30, "mode": "computer", "verdict": "other"},
+        {"t": 40, "mode": "computer", "verdict": None},  # a failed call says nothing either way
+        {"t": 55, "mode": "other", "verdict": "other"},
+        {"t": 60, "mode": "computer", "verdict": "computer"},  # instant (a keypress out of away, say)
+    ]
+    assert replay.switch_delays(trace) == [25, 0.0]
+
+
+def test_score_labels_splits_misses_into_lag_and_misread(tmp_path):
+    import db
+
+    conn = db.connect(tmp_path / "s.db")
+    sid = db.start_session(conn)
+    seen = {"computer": 0.02, "gaming": 0.02, "other": 0.94, "nobody": 0.02}
+    for i in range(8):
+        # Idle Mac throughout, so the camera decides: four frames at the computer, then four doing something else.
+        probs = seen if i >= 4 else {**seen, "computer": 0.94, "other": 0.02}
+        db.add_observation(
+            conn, sid,
+            {"ts": f"2026-11-14T18:00:{i * 5:02d}.000+00:00", "trigger": "fast", "score": 1.0, "app": "Cursor",
+             "domain": None, "idle_s": 300.0, "thumb_path": None},
+            {"ok": True, "latency_ms": 150.0, "tokens": 4400, "model": "jev", "activity": max(probs, key=probs.get),
+             "confidence": 0.94, "probabilities": probs,
+             "nouls": {"person_present": 0.97, "tablet_gaming": 0.02, "controllers_out": 0.02, "camera_ok": 0.98}},
+        )
+    db.end_session(conn, sid, "quit")
+    db.set_label(conn, 2, "computer")
+    db.set_label(conn, 5, "other")  # read correctly, but 5 s after the change the mode is still computer
+    db.set_label(conn, 6, "away")  # the frame itself is misread
+    r = replay.score_labels(conn)
+    assert r["n"] == 3 and r["fused"]["accuracy"] == 1 / 3 and r["verdict"]["accuracy"] == 2 / 3
+    assert r["misses"] == {"lag": 1, "evidence": 1, "rescued": 0}
+    assert r["fused"]["weighted_accuracy"] == 1 / 3 and r["reaction"]["switches"] == 0

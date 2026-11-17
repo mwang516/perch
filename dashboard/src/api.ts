@@ -81,6 +81,7 @@ export interface LabelSummary {
   counts: Partial<Record<LabelMode, number>>;
   labeled: number;
   remaining: number;
+  target: number;
 }
 
 export const fetchLabelNext = (strategy: Strategy) => get<LabelNext>(`/api/label/next?strategy=${strategy}`);
@@ -112,6 +113,9 @@ export interface ModeScore {
 export interface Scored {
   accuracy: number | null;
   interval: [number, number] | null;
+  // Each frame counted by the seconds it stands for, so bursts of frames around movement don't dominate.
+  weighted_accuracy: number | null;
+  weighted_interval: [number, number] | null;
   confusion: Record<string, Record<string, number>>;
   per_mode: Record<string, ModeScore>;
 }
@@ -122,8 +126,11 @@ export interface Reliability {
 }
 export interface Accuracy {
   n: number;
-  fused: Scored;
-  camera: Scored;
+  fused: Scored; // the final mode, after smoothing
+  camera: Scored; // the camera's activity answer alone
+  verdict: Scored; // what each frame says on its own, before smoothing
+  misses: { lag: number; evidence: number; rescued: number };
+  reaction: { switches: number; median_s: number | null; p90_s: number | null };
   calibration: { activity: Reliability; person_present: Reliability };
 }
 

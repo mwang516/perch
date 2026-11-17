@@ -19,6 +19,11 @@ if pgrep -f "desk.py" >/dev/null; then
   exit 1
 fi
 
+if [[ ! -f "$PROJECT/settings.toml" ]]; then
+  cp "$PROJECT/settings.example.toml" "$PROJECT/settings.toml"
+  echo "Created settings.toml from the example. Set camera_name in it (the check below lists the cameras)."
+fi
+
 echo "1/4 Python and dashboard"
 "$PROJECT/.venv/bin/python" -m pip install -q -r "$PROJECT/requirements.txt"
 npm --prefix "$PROJECT/dashboard" install --silent
@@ -83,7 +88,10 @@ cat <<DONE
 Perch is in the menu bar (a bird icon) and will start at login.
   - macOS will ask for Camera access, and for access to the Desktop folder (the project lives there).
     Allow both. The first time Chrome is frontmost it also asks to control Chrome.
-  - If the menu says "Waiting for Perch Camera" after you allowed the camera, choose Quit Perch
-    and run: launchctl kickstart gui/$UID/$LABEL
+  - If the menu still says "Waiting for <camera>" after you allowed the camera, choose Restart Perch.
+  - Settings live in $PROJECT/settings.toml; choose Restart Perch after editing.
   - Dashboard: http://localhost:8765   Log: $LOG
+
+Setup check:
 DONE
+"$PROJECT/.venv/bin/python" "$PROJECT/check.py" || true
