@@ -35,12 +35,14 @@ def chrome_domain() -> str | None:
     return host.removeprefix("www.") if host else None
 
 
-def notify(title: str, message: str) -> None:
+def notify(title: str, message: str, sound: str = "") -> None:
     """A macOS notification. Through osascript, because the menu bar app runs as a plain Python process
-    inside Perch.app and has no bundle of its own to post notifications from."""
-    script = "on run argv\ndisplay notification (item 2 of argv) with title (item 1 of argv)\nend run"
+    inside Perch.app and has no bundle of its own to post notifications from. `sound` names a system sound."""
+    script = ("on run argv\nif item 3 of argv is \"\" then\ndisplay notification (item 2 of argv) with title (item 1 of argv)\n"
+              "else\ndisplay notification (item 2 of argv) with title (item 1 of argv) sound name (item 3 of argv)\n"
+              "end if\nend run")
     try:
-        subprocess.Popen(["osascript", "-e", script, title, message],
+        subprocess.Popen(["osascript", "-e", script, title, message, sound],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except OSError:
         pass

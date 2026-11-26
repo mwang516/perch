@@ -14,7 +14,7 @@ An observation is a dict:
 """
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import config
 
@@ -46,6 +46,13 @@ class Params:
     camera_override: float = _d("camera_override", 0.9)
     reset_gap_s: float = _d("reset_gap_s", 120.0)  # a longer gap between observations resets the smoothed scores
     stale_s: float = _d("stale_s", 90.0)  # this long with no usable evidence (failed Jev calls) means unknown
+    # Framing check. Input within recent_input_s means someone is certainly at the Mac; if the camera calls the
+    # chair empty on at least blind_share of the last blind_window such frames (and at least blind_min_frames
+    # of them), it can't see the chair, and its answers are ignored until it can. On the first real data this
+    # was 0-8% for a camera that could see the desk and 97-100% for one pointed down at the keyboard.
+    blind_window: float = _d("blind_window", 20)
+    blind_min_frames: float = _d("blind_min_frames", 6)
+    blind_share: float = _d("blind_share", 0.5)
 
 
 @dataclass(frozen=True)
@@ -55,6 +62,9 @@ class State:
     since: float = 0.0
     scores: dict = field(default_factory=dict)
     last_t: float | None = None  # time of the last observation that carried evidence
+    seen: tuple = ()  # framing check: for recent frames taken during input, did the camera see someone
+    rule: str | None = None  # which fusion rule decided the latest frame ("blind" when the camera was ignored)
+    verdict: str | None = None  # what the latest frame said on its own, before smoothing; None if nothing
 
 
 @dataclass(frozen=True)
@@ -120,13 +130,31 @@ def fuse(obs: dict, p: Params = Params()) -> Fused:
     return Fused(scores, None, "camera")
 
 
+def watch_framing(seen: tuple, obs: dict, p: Params = Params()) -> tuple:
+    """`seen` updated with this frame, if it was taken while someone was certainly at the Mac."""
+    if not obs["ok"] or obs["idle_s"] >= p.recent_input_s:
+        return seen
+    return (seen + (obs["nouls"]["person_present"] >= p.person_cutoff,))[-int(p.blind_window):]
+
+
+def is_blind(seen: tuple, p: Params = Params()) -> bool:
+    """The camera keeps calling the chair empty while someone is typing: it can't see the chair."""
+    return len(seen) >= p.blind_min_frames and seen.count(False) >= p.blind_share * len(seen)
+
+
 def step(state: State, obs: dict, p: Params = Params()) -> tuple[State, list[dict]]:
     t = obs["t"]
-    f = fuse(obs, p)
+    seen = watch_framing(state.seen, obs, p)
+    blind = is_blind(seen, p)
+    # A camera that can't see the chair says nothing useful: the frame counts like a failed Jev call.
+    f = fuse({**obs, "ok": False} if blind and obs["ok"] else obs, p)
+    rule = "blind" if blind and obs["ok"] else f.rule
+    verdict = max(f.scores, key=f.scores.get) if f.scores else None
     gap = None if state.last_t is None else t - state.last_t
     if not f.scores:
         if gap is not None and gap <= p.stale_s:
-            return state, []  # a failed call is absorbed; the next good frame smooths over the whole gap
+            # A failed call is absorbed; the next good frame smooths over the whole gap.
+            return replace(state, seen=seen, rule=rule, verdict=None), []
         f = Fused({"unknown": 1.0}, None, f.rule)
 
     if gap is None or gap < 0 or gap > p.reset_gap_s:
@@ -164,4 +192,4 @@ def step(state: State, obs: dict, p: Params = Params()) -> tuple[State, list[dic
     events = []
     if mode != state.mode or coding != state.coding:
         events.append({"t": t, "mode": mode, "coding": coding})
-    return State(mode, coding, since, scores, t), events
+    return State(mode, coding, since, scores, t, seen, rule, verdict), events

@@ -103,3 +103,9 @@ def test_one_disagreeing_frame_restarts_the_count():
     s.answered(False)
     s.answered(True)
     assert s.check(moving(1), 5.5, "Cursor", 1.0, False)[0] == "fast"
+
+
+def test_a_blind_camera_only_sends_slow_heartbeats():
+    s = Sampler()
+    sent = [t for i in range(601) if s.check(moving(i), t := i * 0.5, "Cursor", 1.0, False, blind=True)]
+    assert sent == [0.0, config.BLIND_HEARTBEAT_S, 2 * config.BLIND_HEARTBEAT_S]

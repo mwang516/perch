@@ -5,6 +5,7 @@ its own name and start it at login. For a quick look without installing: `python
 terminal that already has camera permission.
 """
 
+import math
 import os
 import signal
 import subprocess
@@ -26,7 +27,8 @@ ICONS = {"computer": "💻", "gaming": "🎮", "other": "☕", "away": "🚪", "
 ICON_PATH = config.BASE_DIR / "assets" / "menubar.png"
 PAUSE_CHOICES = (("For 30 minutes", 30 * 60), ("For 1 hour", 3600), ("For 2 hours", 2 * 3600), ("Until I resume", None))
 # Words beside the icon while nothing is being recorded, so a stopped Perch can't be mistaken for a running one.
-PROBLEM_TITLES = {"setup": "Set up", "permission": "No camera access", "camera": "No camera", "jev": "Jev down"}
+PROBLEM_TITLES = {"setup": "Set up", "permission": "No camera access", "camera": "No camera", "jev": "Jev down",
+                  "framing": "Can't see you"}
 PROBLEM_SHOWN_AFTER_S = 10  # the camera takes a few seconds to connect at start and after a pause
 
 
@@ -74,8 +76,16 @@ class PerchApp(rumps.App):
         for label, seconds in PAUSE_CHOICES:
             self.pause_menu.add(rumps.MenuItem(label, callback=lambda _, s=seconds: self.agent.pause(s)))
         self.resume_item = rumps.MenuItem("Resume tracking", callback=lambda _: self.agent.resume())
+        self.focus_menu = rumps.MenuItem("Start focus session")
+        for minutes in config.FOCUS_MINUTES:
+            self.focus_menu.add(rumps.MenuItem(f"{minutes} minutes", callback=lambda _, m=minutes: self.agent.start_focus(m)))
+        self.focus_menu.add(rumps.MenuItem("Until I stop", callback=lambda _: self.agent.start_focus(None)))
+        self.stop_focus_item = rumps.MenuItem("End focus session", callback=lambda _: self.agent.stop_focus())
         self.menu = [
             self.status_item,
+            None,
+            self.focus_menu,
+            self.stop_focus_item,
             None,
             self.pause_menu,
             self.resume_item,
@@ -95,7 +105,9 @@ class PerchApp(rumps.App):
         self.stop_requested = False
         signal.signal(signal.SIGTERM, lambda *_: setattr(self, "stop_requested", True))
         self.resume_item.hide()
+        self.stop_focus_item.hide()
         self.was_paused = False
+        self.was_focusing = False
         self.timer = rumps.Timer(self.tick, config.TICK_S)
         self.timer.start()
 
@@ -113,6 +125,14 @@ class PerchApp(rumps.App):
             self.quit(None)
             return
         status = self.agent.status
+        focus = self.agent.focus
+        if focus.active:
+            left = focus.left_s(time.time())
+            status = f"Focus: {'%d min left' % round(left / 60) if left is not None else 'until you stop'} · {status}"
+        if focus.active != self.was_focusing:
+            self.was_focusing = focus.active
+            (self.stop_focus_item.show if focus.active else self.stop_focus_item.hide)()
+            self.focus_menu.title = "Start a new focus session" if focus.active else "Start focus session"
         if self.status_item.title != status:
             self.status_item.title = status
         # A timed pause ends by itself, so the menu follows the agent rather than the last click.
@@ -136,6 +156,9 @@ class PerchApp(rumps.App):
         problem = agent.problem
         if problem and agent.watchdog.lasted(time.monotonic()) >= PROBLEM_SHOWN_AFTER_S:
             return PROBLEM_TITLES[problem]
+        if agent.focus.active:
+            left = agent.focus.left_s(time.time())
+            return f"🎯 {math.ceil(left / 60)}m" if left is not None else "🎯"
         mode = ICONS.get(agent.live_mode.state.mode) if agent.connected else None
         return mode if self.has_icon else mode or "🐦"
 

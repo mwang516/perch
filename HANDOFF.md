@@ -20,7 +20,7 @@ Goal: a genuinely useful personal tool **and a resume project**. Resume strength
 
 ## 2. Status and immediate next steps
 
-**Last updated:** 2026-11-17.
+**Last updated:** 2026-11-25.
 
 **Built:**
 
@@ -43,11 +43,17 @@ Goal: a genuinely useful personal tool **and a resume project**. Resume strength
 
 **First labels (2026-11-14, 89 scored, mostly one evening of deliberate switching):** final mode 76% by frame and 79% by time; each frame's own verdict 87%; camera alone 89%. Of the 21 misses, 11 were the mode being slow to follow a correct frame and 10 were misread frames. The mode takes a median 24 s to follow a change (90% within 31 s). Smoothing was deliberately left alone: rapid switching overstates the lag, so decide after labels from a normal evening. About half the misread frames are "other" seen as "computer" because the camera sees hands and desk but not the head; a view with head and upper body would help. Label rule agreed with Matthew: empty chair is away; in the chair but not on the computer is other, whichever way he faces.
 
-**No data since 2026-11-14 evening:** the menu bar app has been running but "Perch Camera" has not been visible to the Mac (checked 2026-11-17).
+**Unintended recordings, 2026-11-22 to 24 (sessions 12–16, 282 frames):** Matthew wasn't using Perch, but it starts at login and macOS hands it the phone's camera whenever the phone is nearby. It recorded the phone looking straight down at a different desk. This prompted the framing check, the reminder cap, and the case for a fixed USB camera. Perch was left quit on 2026-11-25.
+
+**Next camera:** an OV2710 USB board camera (2 MP, M12 lens, 100° option, USB 2.0, UVC) on a 3D-printed bird-shaped wall mount. Set `camera_name` to the name `check.py` lists, `camera_setup` to describe the new view, and probably `camera_size = [1920, 1080]`. The Jev questions were written for the side view and need re-checking from above.
 
 **How it behaves now** (where this differs from the plan in the later sections, this wins):
 
 - **Settings:** `config.py` holds generic defaults only. Everything personal (camera name, game and coding apps, gesture mapping and keystroke, engine thresholds under `[engine]`) lives in `settings.toml`, which is gitignored; `settings.example.toml` is the committed template. Bad or unknown keys are reported and skipped. `PERCH_SETTINGS` points at another file; tests set it to an empty one. `python check.py` reports what is missing. **Still personal and in the code:** the Jev questions in `questions.py` describe this desk's own gear (purple controllers, pen tablet, Switch), so another user needs their own wording.
+- **Focus sessions** (`lifecycle.Focus`): started from the menu for 25/50/90 min or until stopped. Each frame's own verdict (not the smoothed mode) drives drift: off the computer (other, gaming) for 90 s, or an empty chair for 5 min, gets a notification with a sound, repeated every 3 min. No nudges without fresh frames. Only start, plan, end and nudges are stored (`focus_sessions`, `focus_nudges`); how a session went is re-derived (`replay.focus_summary`) and shown on the Day page with nudges on the timeline. Pausing ends a focus session.
+- **Framing check** (engine `watch_framing` / `is_blind`): among the last 20 frames taken within 5 s of input, if 6+ exist and half or more call the chair empty, the camera can't see the chair; its answers count like failed calls (rule `blind`) until that clears. Separates cleanly on real data (0–8% vs 97–100%). While blind the sampler sends one frame per 2 min and the menu bar says "Can't see you".
+- **Camera setups:** each session records `setup` (`camera_setup`, else `camera_name`); the Accuracy page can filter by it. Sessions before 2026-11-25 have none. `camera_size` asks the camera for a frame size; thumbnails keep the frame's aspect ratio.
+- **Reminders** stop after the first plus two repeats per stretch of a problem (`ALERT_MAX_REPEATS`): hourly notices for a week while Perch wasn't wanted were noise.
 - **Pause:** from the menu, for 30 minutes, 1 hour, 2 hours or until resumed. A timed pause resumes by itself (wall-clock, so it also ends across sleep). A pause does not survive a restart.
 - **Not-recording notices (`lifecycle.Watchdog`):** the menu bar shows words beside the icon ("Paused til 5:30", "No camera", "No camera access", "Jev down") and the icon fades while paused. A macOS notification (via `osascript`) follows after the camera has been missing 2 minutes, an open-ended pause has lasted an hour, or 10 Jev calls in a row failed. Delays count awake time, notices wait until there was input in the last 2 minutes, and repeat hourly.
 - **Accuracy is scored three ways** (`replay.score_labels`): the final smoothed mode, each frame's own verdict before smoothing, and the camera alone; each by frame and by time (a frame weighs half the gap to each neighbour, gaps capped at 60 s). Misses are split into "slow to react" and "misread". Reaction time is label-free: from the first frame that disagreed with the mode to the switch.

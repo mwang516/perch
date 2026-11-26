@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { type Day, type DaySummary, fetchDay, fetchDays, MODE_LABEL, MODES } from "./api";
+import { type Day, type DaySummary, fetchDay, fetchDays, fetchFocus, type FocusSession, MODE_LABEL, MODES } from "./api";
 import { clock, duration, isoDate, longDate, shiftDate } from "./format";
 import { Timeline } from "./Timeline";
 import { Totals } from "./Totals";
@@ -31,7 +31,73 @@ function Legend() {
         <span className="swatch coding lane-key" />
         Coding (lower strip)
       </span>
+      <span>
+        <span className="swatch focus-key" />
+        Focus session (thin band), with nudges marked
+      </span>
     </div>
+  );
+}
+
+const END_TEXT: Record<string, string> = {
+  done: "finished",
+  stopped: "ended early",
+  paused: "ended by pausing",
+  quit: "ended by quitting",
+  replaced: "replaced by a new one",
+  error: "ended by an error",
+};
+
+function FocusCard({ sessions }: { sessions: FocusSession[] }) {
+  return (
+    <section className="card">
+      <h3>Focus sessions</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>Started</th>
+            <th className="num">Length</th>
+            <th className="num">At the computer</th>
+            <th className="num">Off it</th>
+            <th className="num">Away</th>
+            <th className="num">Not seen</th>
+            <th className="num">Nudges</th>
+          </tr>
+        </thead>
+        <tbody>
+          {sessions.map((f) => {
+            const t = f.totals;
+            const share = t.length > 0 ? Math.round((t.computer / t.length) * 100) : 0;
+            return (
+              <tr key={f.id}>
+                <td>
+                  {clock(f.start)}
+                  <span className="total-note">
+                    {" "}
+                    · {f.end === null ? "running" : (END_TEXT[f.end_reason ?? ""] ?? "no clean end")}
+                  </span>
+                </td>
+                <td className="num">
+                  {duration(t.length)}
+                  {f.planned_s != null && <span className="total-note"> of {duration(f.planned_s)}</span>}
+                </td>
+                <td className="num">
+                  {duration(t.computer)} <span className="total-note">({share}%)</span>
+                </td>
+                <td className="num">{duration(t.other + t.gaming)}</td>
+                <td className="num">{duration(t.away)}</td>
+                <td className="num">{duration(t.unwatched + t.unknown)}</td>
+                <td className="num">{f.nudges.length || "–"}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      <p className="hint">
+        "Off it" is time in the chair doing something else (phone, eating, gaming). "Not seen" is time with no
+        camera, or a camera that couldn't see the chair. Focus sessions are started from the menu bar.
+      </p>
+    </section>
   );
 }
 
@@ -40,6 +106,7 @@ export function DayPage({ query, initialDate }: { query: string; initialDate?: s
   const [date, setDate] = useState(initialDate && initialDate <= today ? initialDate : today);
   const [day, setDay] = useState<Day | null>(null);
   const [week, setWeek] = useState<DaySummary[]>([]);
+  const [focus, setFocus] = useState<FocusSession[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -47,10 +114,15 @@ export function DayPage({ query, initialDate }: { query: string; initialDate?: s
     // The week strip ends today unless the selected day is older than that.
     const weekEnd = date < shiftDate(today, -6) ? date : today;
     const load = () =>
-      Promise.all([fetchDay(date, query, ctl.signal), fetchDays(weekEnd, 7, query, ctl.signal)]).then(
-        ([d, w]) => {
+      Promise.all([
+        fetchDay(date, query, ctl.signal),
+        fetchDays(weekEnd, 7, query, ctl.signal),
+        fetchFocus(date, query, ctl.signal),
+      ]).then(
+        ([d, w, f]) => {
           setDay(d);
           setWeek(w);
+          setFocus(f);
           setError(null);
         },
         (e: Error) => {
@@ -113,11 +185,13 @@ export function DayPage({ query, initialDate }: { query: string; initialDate?: s
               <p className="empty">Nothing tracked on this day.</p>
             ) : (
               <>
-                <Timeline day={day} />
+                <Timeline day={day} focus={focus} />
                 <Legend />
               </>
             )}
           </section>
+
+          {focus.length > 0 && <FocusCard sessions={focus} />}
 
           <div className="columns">
             <section className="card">

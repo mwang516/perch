@@ -130,12 +130,29 @@ export interface Accuracy {
   camera: Scored; // the camera's activity answer alone
   verdict: Scored; // what each frame says on its own, before smoothing
   misses: { lag: number; evidence: number; rescued: number };
+  setups: { setup: string | null; labels: number }[]; // camera setups that have labels, oldest first
   reaction: { switches: number; median_s: number | null; p90_s: number | null };
   calibration: { activity: Reliability; person_present: Reliability };
 }
 
-export const fetchAccuracy = (query: string, randomOnly: boolean, signal?: AbortSignal) =>
-  get<Accuracy>(`/api/accuracy?${randomOnly ? "sampled=random" : ""}${query}`, signal);
+export const fetchAccuracy = (query: string, randomOnly: boolean, setup: string | null, signal?: AbortSignal) =>
+  get<Accuracy>(
+    `/api/accuracy?${randomOnly ? "sampled=random" : ""}${setup != null ? `&setup=${encodeURIComponent(setup)}` : ""}${query}`,
+    signal,
+  );
+
+export interface FocusSession {
+  id: number;
+  start: number;
+  end: number | null; // null while running, or after a crash
+  planned_s: number | null; // null: until stopped
+  end_reason: string | null;
+  nudges: { t: number; kind: "other" | "away" }[];
+  totals: Totals & { length: number; unwatched: number };
+}
+
+export const fetchFocus = (date: string, query: string, signal?: AbortSignal) =>
+  get<FocusSession[]>(`/api/focus?date=${date}${query}`, signal);
 
 export interface Stats {
   days: {

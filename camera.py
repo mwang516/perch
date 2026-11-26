@@ -78,6 +78,10 @@ class Camera:
                 time.sleep(config.CAMERA_RETRY_S)
                 continue
             cap = cv2.VideoCapture(index, cv2.CAP_AVFOUNDATION)
+            if config.CAMERA_SIZE:
+                width, height = config.CAMERA_SIZE
+                cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
+                cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
             if not cap.isOpened():
                 cap.release()
                 time.sleep(config.CAMERA_RETRY_S)

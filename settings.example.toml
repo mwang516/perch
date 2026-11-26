@@ -6,6 +6,11 @@
 # `python check.py` prints the names it can see. For an iPhone used as a Continuity Camera the name is
 # "<iPhone name> Camera".
 camera_name = ""
+# Where the camera is and how it's aimed, recorded on each session so accuracy can be compared per setup.
+# Change it whenever the camera moves.
+camera_setup = ""
+# Frame size to ask the camera for. USB webcams often start at 640x480 unless asked.
+# camera_size = [1920, 1080]
 
 # Frontmost apps that count as gaming, and as coding. Names as they appear in the menu bar.
 game_apps = ["Steam"]
@@ -18,6 +23,11 @@ notifications = true
 
 # Optional cap on Jev input tokens per day. 48000000 is about $2. Leave out for no cap.
 # daily_token_budget = 48000000
+
+# Focus sessions: nudge after this long off the computer, or with the chair empty.
+# focus_nudge_s = 90
+# focus_away_nudge_s = 300
+# focus_minutes = [25, 50, 90]
 
 # Hand gestures. Try them first with `python gestures.py` (prints only), then turn them on.
 gestures_enabled = false

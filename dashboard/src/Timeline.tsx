@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 
-import { type Day, MODE_LABEL, type Segment } from "./api";
+import { type Day, type FocusSession, MODE_LABEL, type Segment } from "./api";
 import { clock, duration, hourLabel } from "./format";
 
 const HOUR = 3600;
@@ -34,7 +34,7 @@ function describe(seg: Segment | undefined): string {
   return seg.coding ? "Computer, coding" : MODE_LABEL[seg.mode];
 }
 
-export function Timeline({ day }: { day: Day }) {
+export function Timeline({ day, focus = [] }: { day: Day; focus?: FocusSession[] }) {
   const [lo, hi] = useMemo(() => axisRange(day), [day]);
   const ref = useRef<HTMLDivElement>(null);
   const [hover, setHover] = useState<{ x: number; t: number; width: number } | null>(null);
@@ -69,6 +69,17 @@ export function Timeline({ day }: { day: Day }) {
           />
         ))}
       </div>
+      {focus.length > 0 && (
+        <div className="lane focus-lane" aria-hidden="true">
+          {focus.map((f) => {
+            const end = f.end ?? f.start + f.totals.length;
+            return <div key={f.id} className="seg focus" style={{ left: `${pct(f.start)}%`, width: `${pct(end) - pct(f.start)}%` }} />;
+          })}
+          {focus.flatMap((f) =>
+            f.nudges.map((n) => <div key={`${f.id}-${n.t}`} className="nudge" style={{ left: `${pct(n.t)}%` }} />),
+          )}
+        </div>
+      )}
       <div className="lane" aria-hidden="true">
         {coding.map((s) => (
           <div key={s.start} className="seg coding" style={{ left: `${pct(s.start)}%`, width: `${pct(s.end) - pct(s.start)}%` }} />

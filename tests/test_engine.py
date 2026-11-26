@@ -144,7 +144,9 @@ def test_camera_alone_leaves_away_for_ipad():
 def test_failed_calls_are_absorbed_then_become_unknown():
     start, _ = run([obs(0, idle=300, activity="other"), obs(25, idle=300, activity="other")])
     state, events = run([obs(50, idle=300, ok=False)], start)
-    assert state == start and not events
+    # The mode and scores are untouched; only the record of what the latest frame said changes.
+    assert state.mode == start.mode and state.scores == start.scores and state.last_t == start.last_t and not events
+    assert state.verdict is None and state.rule == "jev_error"
     state, _ = run([obs(t, idle=300, ok=False) for t in range(50, 300, 25)], start)
     assert state.mode == "unknown"
 
@@ -315,3 +317,39 @@ def test_load_one_session_by_id(tmp_path):
     everything = replay.load(conn)
     assert len(everything) > 1
     assert replay.load(conn, session_id=everything[-1]["id"]) == [everything[-1]]
+
+
+# --- framing check: a camera that can't see the chair ---
+
+def typing_unseen(t):
+    """Someone is typing (input a second ago), but the camera calls the chair empty."""
+    return obs(t, idle=1.0, person=0.05, activity="nobody")
+
+
+def test_a_camera_that_never_sees_the_typist_is_ignored():
+    frames = [typing_unseen(t) for t in range(0, 60, 5)]
+    frames += [obs(t, idle=30.0, person=0.05, activity="nobody") for t in range(60, 120, 5)]
+    state, _ = run(frames)
+    assert engine.is_blind(state.seen, P) and state.rule == "blind"
+    # Without the check, 30 s idle plus an empty chair would be away (the camera override). Blind, the Mac
+    # alone decides: input 30 s ago with Cursor in front is still computer.
+    assert state.mode == "computer"
+
+
+def test_a_few_misses_do_not_make_the_camera_blind():
+    frames = [obs(t, idle=1.0) for t in range(0, 100, 5)] + [typing_unseen(t) for t in range(100, 115, 5)]
+    state, _ = run(frames)
+    assert not engine.is_blind(state.seen, P)
+
+
+def test_framing_recovers_once_the_camera_sees_the_typist_again():
+    state, _ = run([typing_unseen(t) for t in range(0, 40, 5)])
+    assert engine.is_blind(state.seen, P)
+    state, _ = run([obs(t, idle=1.0) for t in range(40, 140, 5)], state)
+    assert not engine.is_blind(state.seen, P) and state.rule == "os"
+
+
+def test_idle_frames_do_not_count_towards_framing():
+    # Nobody typing and an empty chair is just an empty chair.
+    state, _ = run([obs(t, idle=300.0, person=0.02, activity="nobody") for t in range(0, 200, 5)])
+    assert state.seen == () and state.mode == "away"

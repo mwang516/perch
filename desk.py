@@ -9,10 +9,11 @@ from Foundation import NSDate, NSRunLoop
 
 import config
 import db
+import replay
 import signals
 from camera import Camera, authorized, list_cameras, request_access
 from jev import Jev
-from lifecycle import LiveMode, SessionTracker, TokenBudget, Watchdog
+from lifecycle import Focus, LiveMode, SessionTracker, TokenBudget, Watchdog
 from sampler import Sampler
 
 
@@ -38,10 +39,34 @@ def print_result(ctx: str, r: dict, mode: str | None = None) -> None:
     )
 
 
+def focus_text(s: dict, nudges: int) -> str:
+    """One line on how a focus session went, for the closing notification."""
+    def m(seconds: float) -> str:
+        return f"{round(seconds / 60)} min"
+    parts = [f"{m(s['computer'])} of {m(s['length'])} at the computer"]
+    off = s["other"] + s["gaming"]
+    if off >= 60:
+        parts.append(f"{m(off)} off it")
+    if s["away"] >= 60:
+        parts.append(f"{m(s['away'])} away")
+    if s["unwatched"] + s["unknown"] >= 60:
+        parts.append(f"{m(s['unwatched'] + s['unknown'])} not seen")
+    if nudges:
+        parts.append(f"{nudges} nudge{'s' if nudges > 1 else ''}")
+    return ", ".join(parts) + "."
+
+
+def thumb_size(frame: np.ndarray) -> tuple[int, int]:
+    """THUMB_SIZE's width, with the frame's own aspect ratio (a 4:3 webcam isn't squashed into 16:9)."""
+    h, w = frame.shape[:2]
+    width = config.THUMB_SIZE[0]
+    return width, max(1, round(width * h / w))
+
+
 def save_thumbnail(frame: np.ndarray, ts: str) -> str:
     config.THUMBS_DIR.mkdir(exist_ok=True)
     path = config.THUMBS_DIR / f"{ts[:23].replace(':', '-')}.jpg"
-    small = cv2.resize(frame, config.THUMB_SIZE, interpolation=cv2.INTER_AREA)
+    small = cv2.resize(frame, thumb_size(frame), interpolation=cv2.INTER_AREA)
     cv2.imwrite(str(path), small, [cv2.IMWRITE_JPEG_QUALITY, 80])
     return str(path.relative_to(config.BASE_DIR))
 
@@ -78,6 +103,7 @@ class Agent:
         self.paused = False
         self.pause_until: float | None = None  # wall-clock time a timed pause ends; None for "until I resume"
         self.watchdog = Watchdog()
+        self.focus = Focus(self.conn)
         self.jev_failures = 0
         self.last_error: str | None = None
         self.gestures = None
@@ -108,7 +134,9 @@ class Agent:
             return "permission"
         if not self.connected:
             return "camera"
-        return "jev" if self.jev_failures >= config.ALERT_JEV_FAILURES else None
+        if self.jev_failures >= config.ALERT_JEV_FAILURES:
+            return "jev"
+        return "framing" if self.live_mode.blind else None
 
     @property
     def status(self) -> str:
@@ -125,6 +153,8 @@ class Agent:
             return f"Waiting for {config.CAMERA_NAME}"
         if self.jev_failures >= config.ALERT_JEV_FAILURES:
             return "Jev calls are failing"
+        if self.live_mode.blind:
+            return "The camera can't see you"
         mode = self.live_mode.state.mode
         return f"Tracking: {mode}" if mode else "Tracking"
 
@@ -137,6 +167,9 @@ class Agent:
             "camera": ("Perch is not recording",
                        f"{config.CAMERA_NAME} isn't available. Check the phone is locked, charged and nearby."),
             "jev": ("Perch can't reach Jev", f"The last {self.jev_failures} calls failed: {self.last_error}"),
+            "framing": ("Perch can't see you",
+                        "The camera calls the chair empty while you're typing. Check where it's pointing; "
+                        "until then only the Mac's own signals count."),
         }[problem]
 
     def _watch(self) -> None:
@@ -148,10 +181,50 @@ class Agent:
             if config.NOTIFICATIONS and not self.dry_run:
                 signals.notify(title, message)
 
+    # ---- focus sessions ----
+
+    def start_focus(self, minutes: float | None) -> None:
+        if self.paused:
+            self.resume()
+        self.focus.start(time.time(), minutes * 60 if minutes else None)
+        print(f"focus started ({f'{minutes:g} min' if minutes else 'until stopped'})")
+
+    def stop_focus(self, reason: str = "stopped") -> None:
+        focus_id = self.focus.stop(time.time(), reason)
+        if focus_id is None:
+            return
+        print(f"focus ended ({reason})")
+        if reason in ("done", "stopped") and self.conn and not self.dry_run:
+            row = self.conn.execute("SELECT * FROM focus_sessions WHERE id = ?", (focus_id,)).fetchone()
+            cols = [d[0] for d in self.conn.execute("SELECT * FROM focus_sessions LIMIT 0").description]
+            s = replay.focus_summary(self.conn, dict(zip(cols, row)))
+            self._say("Focus session done" if reason == "done" else "Focus session stopped", focus_text(s, self.focus.nudges))
+
+    def _say(self, title: str, message: str) -> None:
+        print(f"notice: {title}. {message}")
+        if config.NOTIFICATIONS and not self.dry_run:
+            signals.notify(title, message, config.FOCUS_SOUND)
+
+    def _watch_focus(self) -> None:
+        now = time.time()
+        due = self.focus.check(now)
+        if due == "done":
+            self.stop_focus("done")
+        elif due:
+            mins = round(self.focus.drifted_s(now) / 60) or 1
+            left = self.focus.left_s(now)
+            rest = f" {round(left / 60)} min of focus left." if left is not None else ""
+            if due == "away":
+                self._say("Still focusing?", f"Your chair has been empty for {mins} min.{rest}")
+            else:
+                self._say("Back to it?", f"You've been off the computer for {mins} min.{rest}")
+
     def pause(self, seconds: float | None = None) -> None:
         """Stops tracking and releases the camera. The session ends, so paused time is untracked.
-        With `seconds`, tracking resumes by itself after that long; without, it waits for resume()."""
+        With `seconds`, tracking resumes by itself after that long; without, it waits for resume().
+        A focus session in progress ends: nothing could be watched."""
         self.pause_until = time.time() + seconds if seconds else None
+        self.stop_focus("paused")
         if self.paused:
             return
         self.paused = True
@@ -186,6 +259,7 @@ class Agent:
             self.last_error = str(result.get("error"))[:120]
         print_result(context(obs), result, self.live_mode.update(obs, result))
         self.sampler.answered(self.live_mode.settled)
+        self.focus.frame(replay.to_epoch(obs["ts"]), self.live_mode.state.verdict)
         self.budget.add(result.get("tokens"))
         if config.DAILY_TOKEN_BUDGET and self.budget.level() != self.budget_level:
             self.budget_level = self.budget.level()
@@ -211,6 +285,7 @@ class Agent:
         if self.paused and self.pause_until is not None and time.time() >= self.pause_until:
             self.resume()
         self._watch()
+        self._watch_focus()
         if self.paused:
             return
 
@@ -231,7 +306,8 @@ class Agent:
 
         app, idle_s = signals.frontmost_app(), signals.idle_seconds()
         hit = self.sampler.check(frame, time.monotonic(), app, idle_s, busy=self.pending is not None,
-                                 away=self.live_mode.away, budget=self.budget.level() if self.budget else "ok")
+                                 away=self.live_mode.away, budget=self.budget.level() if self.budget else "ok",
+                                 blind=self.live_mode.blind)
         if hit is None:
             return
         trigger, score = hit
@@ -250,6 +326,7 @@ class Agent:
 
     def close(self, reason: str) -> None:
         """An unexpected error still closes the session (reason "error"), so only a hard kill looks like a crash."""
+        self.focus.stop(time.time(), "quit" if reason == "quit" else "error")
         if self.sessions:
             self.sessions.close(reason)
         self.pool.shutdown(wait=False, cancel_futures=True)

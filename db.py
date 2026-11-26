@@ -41,6 +41,19 @@ CREATE TABLE IF NOT EXISTS gestures (
     action TEXT NOT NULL,
     success INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS focus_sessions (
+    id INTEGER PRIMARY KEY,
+    started_at TEXT NOT NULL,
+    planned_s REAL,  -- NULL: until stopped
+    ended_at TEXT,
+    end_reason TEXT  -- done, stopped, paused, quit, replaced; NULL while running or after a crash
+);
+CREATE TABLE IF NOT EXISTS focus_nudges (
+    id INTEGER PRIMARY KEY,
+    focus_id INTEGER NOT NULL REFERENCES focus_sessions(id),
+    ts TEXT NOT NULL,
+    kind TEXT NOT NULL  -- other or away
+);
 -- Every read is "one session's observations in time order" or "observations in a time range".
 CREATE INDEX IF NOT EXISTS observations_session_ts ON observations(session_id, ts);
 CREATE INDEX IF NOT EXISTS observations_ts ON observations(ts);
@@ -61,11 +74,35 @@ def connect(path=None) -> sqlite3.Connection:
     if "sampled" not in [r[1] for r in conn.execute("PRAGMA table_info(labels)")]:
         conn.execute("ALTER TABLE labels ADD COLUMN sampled TEXT")
         conn.commit()
+    # Databases created before sessions recorded which camera setup they used. Older sessions stay NULL.
+    if "setup" not in [r[1] for r in conn.execute("PRAGMA table_info(sessions)")]:
+        conn.execute("ALTER TABLE sessions ADD COLUMN setup TEXT")
+        conn.commit()
     return conn
 
 
-def start_session(conn: sqlite3.Connection) -> int:
-    cur = conn.execute("INSERT INTO sessions (started_at) VALUES (?)", (utc_now(),))
+def iso(t: float) -> str:
+    return datetime.fromtimestamp(t, timezone.utc).isoformat(timespec="milliseconds")
+
+
+def start_focus(conn: sqlite3.Connection, now: float, planned_s: float | None) -> int:
+    cur = conn.execute("INSERT INTO focus_sessions (started_at, planned_s) VALUES (?, ?)", (iso(now), planned_s))
+    conn.commit()
+    return cur.lastrowid
+
+
+def end_focus(conn: sqlite3.Connection, focus_id: int, now: float, reason: str) -> None:
+    conn.execute("UPDATE focus_sessions SET ended_at = ?, end_reason = ? WHERE id = ?", (iso(now), reason, focus_id))
+    conn.commit()
+
+
+def add_focus_nudge(conn: sqlite3.Connection, focus_id: int, now: float, kind: str) -> None:
+    conn.execute("INSERT INTO focus_nudges (focus_id, ts, kind) VALUES (?, ?, ?)", (focus_id, iso(now), kind))
+    conn.commit()
+
+
+def start_session(conn: sqlite3.Connection, setup: str | None = None) -> int:
+    cur = conn.execute("INSERT INTO sessions (started_at, setup) VALUES (?, ?)", (utc_now(), setup))
     conn.commit()
     return cur.lastrowid
 

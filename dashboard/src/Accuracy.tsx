@@ -110,12 +110,14 @@ function Calibration({ r, yLabel }: { r: Reliability; yLabel: string }) {
 
 export function AccuracyPage({ query }: { query: string }) {
   const [randomOnly, setRandomOnly] = useState(false);
+  // null: every setup together; "-": sessions from before setups were recorded.
+  const [setup, setSetup] = useState<string | null>(null);
   const [data, setData] = useState<Accuracy | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     const ctl = new AbortController();
-    fetchAccuracy(query, randomOnly, ctl.signal).then(
+    fetchAccuracy(query, randomOnly, setup, ctl.signal).then(
       (d) => {
         setData(d);
         setError(null);
@@ -123,7 +125,7 @@ export function AccuracyPage({ query }: { query: string }) {
       (e: Error) => e.name !== "AbortError" && setError(e.message),
     );
     return () => ctl.abort();
-  }, [query, randomOnly]);
+  }, [query, randomOnly, setup]);
 
   if (error) return <p className="error">Couldn't load accuracy: {error}</p>;
   if (!data) return null;
@@ -133,6 +135,19 @@ export function AccuracyPage({ query }: { query: string }) {
     <>
       <div className="daybar">
         <span className="progress">{data.n.toLocaleString()} labeled frames scored</span>
+        {data.setups.length > 1 && (
+          <label className="pick">
+            Camera setup
+            <select value={setup ?? ""} onChange={(e) => setSetup(e.target.value === "" ? null : e.target.value)}>
+              <option value="">All together</option>
+              {data.setups.map((s) => (
+                <option key={s.setup ?? "-"} value={s.setup ?? "-"}>
+                  {s.setup ?? "Before setups were recorded"} ({s.labels})
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <label className="pick">
           <input type="checkbox" checked={randomOnly} onChange={(e) => setRandomOnly(e.target.checked)} />
           Only frames picked at random

@@ -34,7 +34,7 @@ class Sampler:
         self._retry = True
 
     def check(self, frame: np.ndarray, now: float, app: str | None, idle_s: float, busy: bool,
-              away: bool = False, budget: str = "ok") -> tuple[str, float] | None:
+              away: bool = False, budget: str = "ok", blind: bool = False) -> tuple[str, float] | None:
         """`budget` is "ok", "slow" (near the daily token cap) or "over" (past it: heartbeats only)."""
         thumb = _thumb(frame)
         score = float(np.abs(thumb - self._last_thumb).mean()) if self._last_thumb is not None else 0.0
@@ -52,6 +52,8 @@ class Sampler:
         since = now - self._last_send
         if budget == "over":
             trigger = "heartbeat" if since >= config.OVER_BUDGET_HEARTBEAT_S else None
+        elif blind:
+            trigger = "heartbeat" if since >= config.BLIND_HEARTBEAT_S else None
         elif self._app_pending and since >= config.APP_CHANGE_MIN_S * slow:
             trigger = "app_change"
         elif idle_crossed:

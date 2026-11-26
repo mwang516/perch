@@ -4,7 +4,7 @@ so changing a threshold re-derives every past day."""
 import json
 import math
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timezone
 
 import engine
 from engine import Params, State
@@ -49,6 +49,7 @@ def load(conn: sqlite3.Connection, start_iso: str | None = None, end_iso: str | 
             "start": to_epoch(s["started_at"]),
             "end": to_epoch(s["ended_at"]) if s["ended_at"] else None,
             "end_reason": s["end_reason"],
+            "setup": s["setup"] if "setup" in s.keys() else None,
             "observations": [to_obs(r) for r in rows],
         })
     return out
@@ -88,11 +89,9 @@ def replay_session(session: dict, p: Params = Params(), trace: list | None = Non
             state, floor = State(), len(rows)
         before = state.mode
         state, events = engine.step(state, obs, p)
-        f = engine.fuse(obs, p)
         # `verdict` is what this one frame says on its own, before smoothing; None when it says nothing.
         rows.append({"id": obs["id"], "t": obs["t"], "mode": state.mode, "live_mode": state.mode,
-                     "coding": state.coding, "rule": f.rule,
-                     "verdict": max(f.scores, key=f.scores.get) if f.scores else None, "scores": state.scores})
+                     "coding": state.coding, "rule": state.rule, "verdict": state.verdict, "scores": state.scores})
         for e in events:
             at = e["t"]
             if e["mode"] != before:
@@ -135,6 +134,22 @@ def totals(segments: list[dict], start: float | None = None, end: float | None =
             if s["coding"]:
                 out["coding"] += b - a
     return out
+
+
+def focus_summary(conn: sqlite3.Connection, focus: sqlite3.Row | dict, p: Params = Params(),
+                  now: float | None = None) -> dict:
+    """What a focus session looked like, re-derived from the observations: seconds per mode inside it, and
+    "unwatched" for the part with no tracking (camera gone, paused). A session still running, or cut short by
+    a crash, runs to `now` or to its last observation."""
+    start = to_epoch(focus["started_at"])
+    if focus["ended_at"]:
+        end = to_epoch(focus["ended_at"])
+    else:
+        end = now if now is not None else start
+    sessions = load(conn, focus["started_at"], datetime.fromtimestamp(end, timezone.utc).isoformat(timespec="milliseconds"))
+    t = totals(replay(sessions, p), start, end)
+    watched = sum(t[m] for m in engine.MODES)
+    return {**t, "length": end - start, "unwatched": max(0.0, end - start - watched)}
 
 
 def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float] | None:
@@ -204,7 +219,8 @@ def quantile(values: list[float], q: float) -> float | None:
     return values[min(len(values) - 1, round(q * (len(values) - 1)))]
 
 
-def score_labels(conn: sqlite3.Connection, p: Params = Params(), sampled: str | None = None) -> dict:
+def score_labels(conn: sqlite3.Connection, p: Params = Params(), sampled: str | None = None,
+                 setup: str | None = None) -> dict:
     """Accuracy against hand labels, three ways: the engine's final (smoothed) mode, each frame's own verdict
     before smoothing, and the camera's activity answer alone.
 
@@ -221,6 +237,8 @@ def score_labels(conn: sqlite3.Connection, p: Params = Params(), sampled: str | 
     activity_points, person_points = [], []
     delays: list[float] = []
     for session in load(conn):
+        if setup is not None and (session["setup"] or "-") != setup:
+            continue
         trace: list = []
         replay_session(session, p, trace)
         delays += switch_delays(trace)

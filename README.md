@@ -73,7 +73,9 @@ The Day, Trends, Live and Accuracy pages have an engine-threshold panel for tryi
 
 `alwayson/install.sh` builds `~/Applications/Perch.app`, a menu bar app that runs the agent and the dashboard, and registers it to start at login. `alwayson/uninstall.sh` removes it. The agent stays dormant, logging nothing, whenever the camera is missing.
 
-The menu has Pause (for 30 minutes, 1 hour, 2 hours, or until resumed), Open dashboard, Restart and Quit. Whenever nothing is being recorded, the menu bar says so in words beside the icon ("Paused til 5:30", "No camera"), and a notification follows once the camera has been missing for two minutes, an open-ended pause has lasted an hour, or ten Jev calls in a row have failed. Notifications wait until the Mac is in use and repeat hourly; `notifications = false` in `settings.toml` turns them off.
+The menu starts **focus sessions** (25, 50 or 90 minutes, or until stopped): if the camera sees you off the computer for 90 seconds, or your chair empty for 5 minutes, a notification nudges you, and the Day page lists each session with how it went.
+
+The menu also has Pause (for 30 minutes, 1 hour, 2 hours, or until resumed), Open dashboard, Restart and Quit. Whenever nothing is being recorded, the menu bar says so in words beside the icon ("Paused til 5:30", "No camera"), and a notification follows once the camera has been missing for two minutes, an open-ended pause has lasted an hour, or ten Jev calls in a row have failed. Notifications wait until the Mac is in use and repeat hourly; `notifications = false` in `settings.toml` turns them off.
 
 ## Gestures
 

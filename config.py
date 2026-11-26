@@ -20,6 +20,12 @@ CHROME_APP = "Google Chrome"
 # The exact name of the camera to open, as macOS lists it (`python check.py` prints the names). Nothing is
 # opened until this is set, so the wrong camera (a main phone, the built-in one) is never used by mistake.
 CAMERA_NAME = ""
+# A short name for where the camera is and how it is aimed, recorded on every session. Answers depend on
+# the view, so accuracy is reported per setup. Change it whenever the camera moves; "" uses CAMERA_NAME.
+CAMERA_SETUP = ""
+# Frame size to ask the camera for, [width, height]; None takes what it gives. USB cameras often start at
+# 640x480 and need asking for 1920x1080.
+CAMERA_SIZE = None
 CAMERA_RETRY_S = 3
 CAMERA_STALL_S = 5
 # The camera gone for longer than this (awake time) ends the session; shorter dropouts stay inside it.
@@ -39,6 +45,9 @@ IDLE_THRESHOLD_S = 60
 APP_CHANGE_MIN_S = 2.5
 # While the live mode is away, an empty desk needs fewer heartbeats. Motion still triggers at full speed.
 AWAY_HEARTBEAT_S = 45
+# While the camera can't see the chair (engine framing check), frames say nothing: send one this often,
+# only to notice when it can see again, and ignore motion.
+BLIND_HEARTBEAT_S = 120
 
 # Optional daily cap on Jev input tokens (local day); None means no cap. 48_000_000 is about $2.
 # Past BUDGET_SLOW_AT of the cap the sampler slows down; past the cap it sends heartbeats only.
@@ -86,8 +95,17 @@ ALERT_CAMERA_S = 120  # the camera missing for this long
 ALERT_PAUSED_S = 3600  # paused "until I resume" for this long
 ALERT_PERMISSION_S = 15  # camera access still not allowed this long after starting
 ALERT_JEV_FAILURES = 10  # this many failed Jev calls in a row
-ALERT_REPEAT_S = 3600  # remind again this often while the problem lasts
+ALERT_REPEAT_S = 3600  # remind again this often while the problem lasts...
+ALERT_MAX_REPEATS = 2  # ...but only this many times: a problem nobody acts on is probably deliberate
 ALERT_AT_MAC_IDLE_S = 120  # "in use" means keyboard or mouse input within this long
+
+# Focus sessions (lifecycle.Focus). A nudge comes after this long off the computer (phone, eating, gaming)...
+FOCUS_NUDGE_S = 90
+FOCUS_AWAY_NUDGE_S = 300  # ...or this long with the chair empty
+FOCUS_NUDGE_REPEAT_S = 180  # and again this often while it lasts
+FOCUS_STALE_S = 90  # no nudges once the last answered frame is older than this (camera gone)
+FOCUS_SOUND = "Glass"  # a sound from /System/Library/Sounds for nudges and the end; "" for silent
+FOCUS_MINUTES = [25, 50, 90]  # the lengths offered in the menu, besides "until I stop"
 
 # How many labels the Label page counts towards. About 300 pins accuracy down to roughly ±3.5 points.
 LABEL_TARGET = 300

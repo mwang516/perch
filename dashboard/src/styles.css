@@ -767,3 +767,22 @@ button.link {
   font-size: 12px;
   color: var(--ink-2);
 }
+
+/* Focus sessions: a band above the coding lane, with a tick for each nudge. */
+.focus-lane .seg.focus {
+  background: var(--ink-2);
+  opacity: 0.35;
+  border-radius: 2px;
+}
+.focus-lane .nudge {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--gaming);
+}
+.swatch.focus-key {
+  background: var(--ink-2);
+  opacity: 0.35;
+}

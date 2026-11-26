@@ -182,6 +182,36 @@ def days(request: Request, n: int = 7, until: date | None = None) -> list[dict]:
     return [{"date": d.isoformat(), "totals": fresh.get(d) or _DAY_TOTALS[(path, d, p)]} for d in wanted]
 
 
+# ---- Focus sessions ----
+
+@app.get("/api/focus")
+def focus(request: Request, date: date | None = None) -> list[dict]:
+    """Focus sessions that started on one local day, with how each went (re-derived, like modes)."""
+    day_ = date or datetime.now().date()
+    start, end = day_window(day_)
+    p = params_from(request)
+    conn = connect()
+    try:
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'focus_sessions'").fetchone():
+            return []
+        rows = conn.execute("SELECT * FROM focus_sessions WHERE started_at >= ? AND started_at < ? ORDER BY started_at",
+                            (utc_iso(start), utc_iso(end))).fetchall()
+        out = []
+        now = datetime.now().timestamp()
+        for r in rows:
+            nudges = conn.execute("SELECT ts, kind FROM focus_nudges WHERE focus_id = ? ORDER BY ts", (r["id"],)).fetchall()
+            out.append({
+                "id": r["id"], "start": replay.to_epoch(r["started_at"]),
+                "end": replay.to_epoch(r["ended_at"]) if r["ended_at"] else None,
+                "planned_s": r["planned_s"], "end_reason": r["end_reason"],
+                "nudges": [{"t": replay.to_epoch(n["ts"]), "kind": n["kind"]} for n in nudges],
+                "totals": replay.focus_summary(conn, r, p, now),
+            })
+    finally:
+        conn.close()
+    return out
+
+
 # ---- Live view ----
 
 @app.get("/api/live")
@@ -317,11 +347,18 @@ def thumb(observation_id: int) -> FileResponse:
 # ---- Accuracy and stats ----
 
 @app.get("/api/accuracy")
-def accuracy(request: Request, sampled: str | None = None) -> dict:
-    """Fused engine vs camera alone against the hand labels, plus calibration of Jev's probabilities."""
+def accuracy(request: Request, sampled: str | None = None, setup: str | None = None) -> dict:
+    """Fused engine vs camera alone against the hand labels, plus calibration of Jev's probabilities.
+    `setup` keeps only sessions recorded with that camera setup; "-" means sessions from before setups
+    were recorded."""
     conn = connect_rw()
     try:
-        return replay.score_labels(conn, params_from(request), sampled)
+        result = replay.score_labels(conn, params_from(request), sampled, setup)
+        result["setups"] = [{"setup": r[0], "labels": r[1]} for r in conn.execute(
+            """SELECT s.setup, COUNT(l.observation_id) FROM sessions s
+               JOIN observations o ON o.session_id = s.id JOIN labels l ON l.observation_id = o.id
+               WHERE l.mode != 'skip' GROUP BY s.setup ORDER BY MIN(s.started_at)""")]
+        return result
     finally:
         conn.close()
 
