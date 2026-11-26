@@ -145,10 +145,12 @@ def is_blind(seen: tuple, p: Params = Params()) -> bool:
 def step(state: State, obs: dict, p: Params = Params()) -> tuple[State, list[dict]]:
     t = obs["t"]
     seen = watch_framing(state.seen, obs, p)
-    blind = is_blind(seen, p)
-    # A camera that can't see the chair says nothing useful: the frame counts like a failed Jev call.
-    f = fuse({**obs, "ok": False} if blind and obs["ok"] else obs, p)
-    rule = "blind" if blind and obs["ok"] else f.rule
+    # A camera that keeps contradicting the keyboard can't see the chair. While the Mac is in use, its frames
+    # count like failed Jev calls, so typing is computer. Once the Mac has been idle for away_idle_s, there is
+    # nothing to contradict, and the camera is believed again: an empty view means away.
+    ignore = is_blind(seen, p) and obs["ok"] and obs["idle_s"] < p.away_idle_s
+    f = fuse({**obs, "ok": False} if ignore else obs, p)
+    rule = "blind" if ignore else f.rule
     verdict = max(f.scores, key=f.scores.get) if f.scores else None
     gap = None if state.last_t is None else t - state.last_t
     if not f.scores:

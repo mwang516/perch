@@ -342,6 +342,14 @@ def test_a_few_misses_do_not_make_the_camera_blind():
     assert not engine.is_blind(state.seen, P)
 
 
+def test_a_misaimed_camera_is_believed_again_once_the_mac_is_idle():
+    frames = [typing_unseen(t) for t in range(0, 60, 5)]
+    frames += [obs(t, idle=60.0 + t - 60, person=0.05, activity="nobody") for t in range(60, 200, 5)]
+    state, _ = run(frames)
+    assert engine.is_blind(state.seen, P)  # still known to be misaimed
+    assert state.rule == "away" and state.mode == "away"
+
+
 def test_framing_recovers_once_the_camera_sees_the_typist_again():
     state, _ = run([typing_unseen(t) for t in range(0, 40, 5)])
     assert engine.is_blind(state.seen, P)

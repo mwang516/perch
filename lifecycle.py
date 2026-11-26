@@ -23,8 +23,9 @@ class SessionTracker:
         self._last_live: str | None = None  # UTC time the camera was last live
         self._lost_since: float | None = None
 
-    def update(self, live: bool, now: float) -> str | None:
-        """Call every tick. Returns "started" or "ended" when the session changes."""
+    def update(self, live: bool, now: float, lost_reason: str = "camera_lost") -> str | None:
+        """Call every tick. Returns "started" or "ended" when the session changes. `lost_reason` is what an
+        ending is recorded as ("dark" when the camera is there but sees nothing)."""
         if live:
             self._last_live, self._lost_since = db.utc_now(), None
             if self.session_id is None:
@@ -34,7 +35,7 @@ class SessionTracker:
             if self._lost_since is None:
                 self._lost_since = now
             elif now - self._lost_since > config.CAMERA_LOST_S:
-                self._end("camera_lost")
+                self._end(lost_reason)
                 return "ended"
         return None
 
@@ -232,3 +233,21 @@ class Focus:
         if self._conn:
             db.end_focus(self._conn, focus_id, now, reason)
         return focus_id
+
+
+class Darkness:
+    """Whether the camera is seeing nothing: frames below DARK_LEVEL for DARK_HOLD_S. Comes back the moment a
+    frame is clearly brighter, so turning the light on resumes at once."""
+
+    def __init__(self):
+        self.dark = False
+        self._since: float | None = None
+
+    def update(self, level: float, now: float) -> bool:
+        if level >= config.DARK_LEVEL + 5:
+            self.dark, self._since = False, None
+        elif level < config.DARK_LEVEL:
+            if self._since is None:
+                self._since = now
+            self.dark = now - self._since >= config.DARK_HOLD_S
+        return self.dark

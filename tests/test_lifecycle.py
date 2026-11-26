@@ -214,3 +214,22 @@ def test_focus_summary_splits_the_session_by_mode(tmp_path):
     assert s["length"] == 300 and abs(s["unwatched"] - 60) < 1e-6
     assert abs(s["computer"] - 120) < 1e-6 and abs(s["other"] - 120) < 1e-6  # backdated to the first phone frame
     assert conn.execute("SELECT setup FROM sessions").fetchone()[0] == "test desk"
+
+
+def test_darkness_needs_to_last_and_clears_at_once():
+    d = lifecycle.Darkness()
+    assert d.update(5, 0) is False  # one dark frame: a hand over the lens
+    assert d.update(5, config.DARK_HOLD_S - 1) is False
+    assert d.update(5, config.DARK_HOLD_S) is True
+    assert d.update(config.DARK_LEVEL + 1, 100) is True  # just above the line: not enough to come back
+    assert d.update(70, 101) is False
+    assert d.update(5, 102) is False  # the hold starts over
+
+
+def test_session_ends_as_dark():
+    conn = db.connect(":memory:")
+    s = SessionTracker(conn)
+    s.update(True, 0.0)
+    s.update(False, 1.0, "dark")
+    assert s.update(False, 2.0 + config.CAMERA_LOST_S, "dark") == "ended"
+    assert rows(conn)[0][2] == "dark"

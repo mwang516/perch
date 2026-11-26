@@ -156,6 +156,8 @@ class PerchApp(rumps.App):
         problem = agent.problem
         if problem and agent.watchdog.lasted(time.monotonic()) >= PROBLEM_SHOWN_AFTER_S:
             return PROBLEM_TITLES[problem]
+        if agent.darkness.dark:
+            return "🌙"
         if agent.focus.active:
             left = agent.focus.left_s(time.time())
             return f"🎯 {math.ceil(left / 60)}m" if left is not None else "🎯"

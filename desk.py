@@ -13,7 +13,7 @@ import replay
 import signals
 from camera import Camera, authorized, list_cameras, request_access
 from jev import Jev
-from lifecycle import Focus, LiveMode, SessionTracker, TokenBudget, Watchdog
+from lifecycle import Darkness, Focus, LiveMode, SessionTracker, TokenBudget, Watchdog
 from sampler import Sampler
 
 
@@ -104,6 +104,7 @@ class Agent:
         self.pause_until: float | None = None  # wall-clock time a timed pause ends; None for "until I resume"
         self.watchdog = Watchdog()
         self.focus = Focus(self.conn)
+        self.darkness = Darkness()
         self.jev_failures = 0
         self.last_error: str | None = None
         self.gestures = None
@@ -132,6 +133,8 @@ class Agent:
             return "setup"
         if not authorized():
             return "permission"
+        if self.darkness.dark:
+            return None  # deliberate: nothing to record in the dark, and nothing to remind about
         if not self.connected:
             return "camera"
         if self.jev_failures >= config.ALERT_JEV_FAILURES:
@@ -149,6 +152,8 @@ class Agent:
             return "No camera chosen (settings.toml)"
         if not authorized():
             return "Camera access not allowed"
+        if self.darkness.dark:
+            return "Too dark to record"
         if not self.connected:
             return f"Waiting for {config.CAMERA_NAME}"
         if self.jev_failures >= config.ALERT_JEV_FAILURES:
@@ -290,17 +295,23 @@ class Agent:
             return
 
         frame, _ = self.cam.latest()
-        live = self.cam.connected and frame is not None
-        if live != self.connected:
-            self.connected = live
-            print("camera connected" if live else f"waiting for '{config.CAMERA_NAME}'... visible: {list_cameras()}")
+        connected = self.cam.connected and frame is not None
+        if connected != self.connected:
+            self.connected = connected
+            print("camera connected" if connected else f"waiting for '{config.CAMERA_NAME}'... visible: {list_cameras()}")
+        was_dark = self.darkness.dark
+        dark = connected and self.darkness.update(float(frame[::8, ::8].mean()), time.monotonic())
+        if dark != was_dark:
+            print("too dark to record" if dark else "light again")
+        live = connected and not dark
         if self.sessions:
-            change = self.sessions.update(live, time.monotonic())
+            change = self.sessions.update(live, time.monotonic(), "dark" if dark else "camera_lost")
             if change == "started":
                 self.live_mode.reset()
                 print(f"session {self.sessions.session_id} started")
             elif change == "ended":
-                print(f"session ended: camera gone for over {config.CAMERA_LOST_S} s; waiting for it to return")
+                why = "too dark" if dark else "camera gone"
+                print(f"session ended: {why} for over {config.CAMERA_LOST_S} s; waiting")
         if not live:
             return
 

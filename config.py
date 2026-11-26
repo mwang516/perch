@@ -26,6 +26,12 @@ CAMERA_SETUP = ""
 # Frame size to ask the camera for, [width, height]; None takes what it gives. USB cameras often start at
 # 640x480 and need asking for 1920x1080.
 CAMERA_SIZE = None
+# Too dark to record: mean brightness (0-255) below this for DARK_HOLD_S. Nothing is sent or saved, and
+# the session ends as "dark" after CAMERA_LOST_S, like a missing camera but without the reminders. On the
+# first real data every usable frame was 56 or brighter and the one dark frame was 6. A webcam that raises
+# its gain in the dark may need this higher.
+DARK_LEVEL = 25
+DARK_HOLD_S = 10
 CAMERA_RETRY_S = 3
 CAMERA_STALL_S = 5
 # The camera gone for longer than this (awake time) ends the session; shorter dropouts stay inside it.
