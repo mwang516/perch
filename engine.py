@@ -37,19 +37,21 @@ class Params:
     min_dwell_s: float = _d("min_dwell_s", 30.0)  # ...and the current mode must have lasted this long
     recent_input_s: float = _d("recent_input_s", 5.0)  # input this recent means he's certainly at the Mac
     active_input_s: float = _d("active_input_s", 60.0)  # the frontmost app is trusted only with input this recent
-    away_idle_s: float = _d("away_idle_s", 60.0)  # away needs an empty chair AND the Mac idle this long
+    # Away needs the chair to stay empty this long (from the first empty frame), so bending down or one stray
+    # miss isn't away. Replay backdates the switch to that first frame.
+    away_confirm_s: float = _d("away_confirm_s", 20.0)
     person_cutoff: float = _d("person_cutoff", 0.5)
     tablet_cutoff: float = _d("tablet_cutoff", 0.5)
     controllers_cutoff: float = _d("controllers_cutoff", 0.5)
     camera_cutoff: float = _d("camera_cutoff", 0.5)
-    # An "other" or "nobody" answer this sure overrides Mac input older than recent_input_s. Above 1 turns it off.
+    # An "other" answer this sure overrides Mac input older than recent_input_s. Above 1 turns it off.
     camera_override: float = _d("camera_override", 0.9)
     reset_gap_s: float = _d("reset_gap_s", 120.0)  # a longer gap between observations resets the smoothed scores
     stale_s: float = _d("stale_s", 90.0)  # this long with no usable evidence (failed Jev calls) means unknown
-    # Framing check. Input within recent_input_s means someone is certainly at the Mac; if the camera calls the
-    # chair empty on at least blind_share of the last blind_window such frames (and at least blind_min_frames
-    # of them), it can't see the chair, and its answers are ignored until it can. On the first real data this
-    # was 0-8% for a camera that could see the desk and 97-100% for one pointed down at the keyboard.
+    # Framing check, for the "Can't see you" notice only. Input within recent_input_s means someone is at the
+    # Mac; if the camera calls the chair empty on at least blind_share of the last blind_window such frames
+    # (and at least blind_min_frames of them), it is misaimed. On the first real data this was 0-8% for a
+    # camera that could see the desk and 97-100% for one pointed down at the keyboard.
     blind_window: float = _d("blind_window", 20)
     blind_min_frames: float = _d("blind_min_frames", 6)
     blind_share: float = _d("blind_share", 0.5)
@@ -63,8 +65,9 @@ class State:
     scores: dict = field(default_factory=dict)
     last_t: float | None = None  # time of the last observation that carried evidence
     seen: tuple = ()  # framing check: for recent frames taken during input, did the camera see someone
-    rule: str | None = None  # which fusion rule decided the latest frame ("blind" when the camera was ignored)
+    rule: str | None = None  # which fusion rule decided the latest frame
     verdict: str | None = None  # what the latest frame said on its own, before smoothing; None if nothing
+    empty_since: float | None = None  # first frame of the current unbroken run of empty-chair frames
 
 
 @dataclass(frozen=True)
@@ -104,23 +107,20 @@ def fuse(obs: dict, p: Params = Params()) -> Fused:
         return Fused({"unknown": 1.0}, None, "camera_bad")
 
     idle = obs["idle_s"]
-    present = n["person_present"] >= p.person_cutoff
-    # Away needs the camera; idle time only confirms it.
-    if not present and idle >= p.away_idle_s:
+    # Hard rule: if the camera can't see him, he's away, whatever the Mac says. step() still waits
+    # away_confirm_s before switching, so a few seconds out of view (bending down, a stray miss) don't count.
+    if n["person_present"] < p.person_cutoff:
         return Fused({"away": 1.0}, None, "away")
     # Tablet or controller gaming overrides the Mac: Chrome or Cursor may sit frontmost on an idle Mac.
-    if present and n["tablet_gaming"] >= p.tablet_cutoff:
+    if n["tablet_gaming"] >= p.tablet_cutoff:
         return Fused({"gaming": 1.0}, None, "tablet")
-    if present and n["controllers_out"] >= p.controllers_cutoff:
+    if n["controllers_out"] >= p.controllers_cutoff:
         return Fused({"gaming": 1.0}, None, "controllers")
-    # A confident camera beats input that isn't fresh: one mouse nudge shouldn't hide a phone in both hands,
-    # or an empty chair, for the next minute. Input within recent_input_s still wins.
+    # A confident camera beats input that isn't fresh: one mouse nudge shouldn't hide a phone in both hands
+    # for the next minute. Input within recent_input_s still wins.
     a = obs["activity"]
-    if p.recent_input_s <= idle < p.active_input_s:
-        if not present and a["nobody"] >= p.camera_override:
-            return Fused({"away": 1.0}, None, "camera_away")
-        if present and a["other"] >= p.camera_override:
-            return Fused({"other": 1.0}, None, "camera_other")
+    if p.recent_input_s <= idle < p.active_input_s and a["other"] >= p.camera_override:
+        return Fused({"other": 1.0}, None, "camera_other")
     if idle < p.active_input_s:
         mode = os_mode(obs)
         return Fused({mode: 1.0}, is_coding(obs) if mode == "computer" else None, "os")
@@ -145,18 +145,15 @@ def is_blind(seen: tuple, p: Params = Params()) -> bool:
 def step(state: State, obs: dict, p: Params = Params()) -> tuple[State, list[dict]]:
     t = obs["t"]
     seen = watch_framing(state.seen, obs, p)
-    # A camera that keeps contradicting the keyboard can't see the chair. While the Mac is in use, its frames
-    # count like failed Jev calls, so typing is computer. Once the Mac has been idle for away_idle_s, there is
-    # nothing to contradict, and the camera is believed again: an empty view means away.
-    ignore = is_blind(seen, p) and obs["ok"] and obs["idle_s"] < p.away_idle_s
-    f = fuse({**obs, "ok": False} if ignore else obs, p)
-    rule = "blind" if ignore else f.rule
+    f = fuse(obs, p)
+    rule = f.rule
     verdict = max(f.scores, key=f.scores.get) if f.scores else None
     gap = None if state.last_t is None else t - state.last_t
+    empty_since = (state.empty_since if state.empty_since is not None else t) if f.rule == "away" else None
     if not f.scores:
         if gap is not None and gap <= p.stale_s:
             # A failed call is absorbed; the next good frame smooths over the whole gap.
-            return replace(state, seen=seen, rule=rule, verdict=None), []
+            return replace(state, seen=seen, rule=rule, verdict=None), []  # empty_since is kept
         f = Fused({"unknown": 1.0}, None, f.rule)
 
     if gap is None or gap < 0 or gap > p.reset_gap_s:
@@ -167,8 +164,9 @@ def step(state: State, obs: dict, p: Params = Params()) -> tuple[State, list[dic
         scores = {m: s + alpha * (f.scores.get(m, 0.0) - s) for m, s in state.scores.items()}
 
     mode, since, coding = state.mode, state.since, state.coding
-    if mode == "away" and obs["idle_s"] < p.recent_input_s:
-        # Leaving away is instant on any input, even if this frame's Jev call failed.
+    if mode == "away" and obs["idle_s"] < p.recent_input_s and f.rule != "away":
+        # Leaving away is instant on input, even if this frame's Jev call failed, unless the camera still
+        # sees an empty chair.
         mode, since = os_mode(obs), t
         scores = {m: 1.0 if m == mode else 0.0 for m in MODES}
     else:
@@ -179,8 +177,9 @@ def step(state: State, obs: dict, p: Params = Params()) -> tuple[State, list[dic
             top != mode
             and scores[top] >= p.switch_score
             and scores[top] - scores[mode] >= p.switch_lead
-            # Coming back from away shouldn't wait out the dwell; entering away is already slowed by away_idle_s.
+            # Coming back from away shouldn't wait out the dwell.
             and (t - since >= p.min_dwell_s or mode == "away")
+            and (top != "away" or (empty_since is not None and t - empty_since >= p.away_confirm_s))
         ):
             mode, since = top, t
 
@@ -194,4 +193,4 @@ def step(state: State, obs: dict, p: Params = Params()) -> tuple[State, list[dic
     events = []
     if mode != state.mode or coding != state.coding:
         events.append({"t": t, "mode": mode, "coding": coding})
-    return State(mode, coding, since, scores, t, seen, rule, verdict), events
+    return State(mode, coding, since, scores, t, seen, rule, verdict, empty_since), events

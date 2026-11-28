@@ -5,7 +5,6 @@ const HELP: Record<string, string> = {
   min_dwell_s: "Seconds a mode must last before it can be replaced",
   recent_input_s: "Input this recent ends away instantly, seconds",
   active_input_s: "Frontmost app is trusted with input this recent, seconds",
-  away_idle_s: "Mac idle time needed for away, seconds",
   person_cutoff: "person_present below this means an empty seat",
   tablet_cutoff: "tablet_gaming at or above this means gaming",
   controllers_cutoff: "controllers_out at or above this means gaming",

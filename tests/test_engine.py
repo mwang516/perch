@@ -49,9 +49,9 @@ def test_tablet_gaming_overrides_a_frontmost_app():
     assert f.scores == {"gaming": 1.0} and f.rule == "tablet"
 
 
-def test_away_needs_empty_chair_and_idle_mac():
+def test_an_empty_chair_is_away_whatever_the_mac_says():
     assert engine.fuse(obs(0, person=0.02, idle=120, activity="nobody")).scores == {"away": 1.0}
-    assert "away" not in engine.fuse(obs(0, person=0.02, idle=2, activity="nobody")).scores
+    assert engine.fuse(obs(0, person=0.02, idle=1, activity="nobody")).scores == {"away": 1.0}
     assert "away" not in engine.fuse(obs(0, person=0.97, idle=600, activity="nobody")).scores
 
 
@@ -64,13 +64,10 @@ def test_confident_camera_beats_stale_input():
     # Phone in both hands 20 s after a mouse nudge: the camera's "other" wins.
     assert engine.fuse(obs(0, idle=20, activity="other")).rule == "camera_other"
     assert engine.fuse(obs(0, idle=20, activity="other")).scores == {"other": 1.0}
-    # Empty chair 20 s after the last input: away without waiting out away_idle_s.
-    assert engine.fuse(obs(0, idle=20, person=0.05, activity="nobody")).scores == {"away": 1.0}
 
 
 def test_fresh_input_beats_the_camera():
     assert engine.fuse(obs(0, idle=1, activity="other")).rule == "os"
-    assert engine.fuse(obs(0, idle=1, person=0.05, activity="nobody")).rule == "os"
 
 
 def test_unsure_camera_does_not_override_input():
@@ -326,14 +323,29 @@ def typing_unseen(t):
     return obs(t, idle=1.0, person=0.05, activity="nobody")
 
 
-def test_a_camera_that_never_sees_the_typist_is_ignored():
-    frames = [typing_unseen(t) for t in range(0, 60, 5)]
-    frames += [obs(t, idle=30.0, person=0.05, activity="nobody") for t in range(60, 120, 5)]
+def test_a_camera_that_never_sees_the_typist_is_flagged_and_believed():
+    # Hard rule: a camera that can't see him means away, even while typing. The framing check only flags
+    # it, so the "Can't see you" notice can ask for the camera to be fixed.
+    state, _ = run([typing_unseen(t) for t in range(0, 60, 5)])
+    assert engine.is_blind(state.seen, P) and state.mode == "away"
+
+
+def test_input_does_not_end_away_while_the_chair_looks_empty():
+    state, _ = run([obs(t, idle=300.0, person=0.02, activity="nobody") for t in range(0, 100, 5)])
+    assert state.mode == "away"
+    state, _ = run([typing_unseen(t) for t in range(100, 120, 5)], state)
+    assert state.mode == "away"
+    state, events = run([obs(120, idle=1.0)], state)
+    assert state.mode == "computer" and events[0]["t"] == 120
+
+
+def test_away_waits_for_the_chair_to_stay_empty():
+    frames = [obs(t) for t in range(0, 100, 25)]
+    frames += [obs(t, person=0.02, idle=t - 98, activity="nobody") for t in (100, 105, 110, 115)]
     state, _ = run(frames)
-    assert engine.is_blind(state.seen, P) and state.rule == "blind"
-    # Without the check, 30 s idle plus an empty chair would be away (the camera override). Blind, the Mac
-    # alone decides: input 30 s ago with Cursor in front is still computer.
-    assert state.mode == "computer"
+    assert state.mode == "computer"  # 15 s empty
+    state, _ = run([obs(t, person=0.02, idle=t - 98, activity="nobody") for t in (120, 125)], state)
+    assert state.mode == "away"  # 20 s empty
 
 
 def test_a_few_misses_do_not_make_the_camera_blind():
