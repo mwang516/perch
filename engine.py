@@ -123,12 +123,13 @@ def fuse(obs: dict, p: Params = Params()) -> Fused:
         mode = os_mode(obs)
         return Fused({mode: 1.0}, is_coding(obs) if mode == "computer" else None, "os")
 
-    # Idle Mac, someone in the chair: the camera decides. Controllers on the desk are a thing that is there,
-    # not a thing he is doing, so they are a hint and not proof: they count only here, once the Mac has no
-    # opinion. A game played with them on the Mac has a game app frontmost and is caught above.
-    if n["controllers_out"] >= p.controllers_cutoff:
+    # Idle Mac, someone in the chair. The controllers are for a game on the Mac, so playing shows up above,
+    # as input in a game app. Seeing them out settles one case only: that game still frontmost with no input
+    # for a minute is a pause between songs, not the end of the session. Lying on the desk beside any other
+    # app they mean nothing.
+    if n["controllers_out"] >= p.controllers_cutoff and os_mode(obs) == "gaming":
         return Fused({"gaming": 1.0}, None, "controllers")
-    # "nobody" can't mean away here, so it counts as other.
+    # Otherwise the camera decides. "nobody" can't mean away here, so it counts as other.
     scores = {"computer": a["computer"], "gaming": a["gaming"], "other": a["other"] + a["nobody"]}
     return Fused(scores, None, "camera")
 

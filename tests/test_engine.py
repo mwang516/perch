@@ -54,9 +54,14 @@ def test_controllers_on_the_desk_are_a_hint_not_proof():
     for idle in (1, 30):
         f = engine.fuse(obs(0, app="Cursor", idle=idle, controllers=0.97))
         assert f.scores == {"computer": 1.0} and f.coding is True and f.rule == "os"
-    # Once the Mac is idle they decide, over a camera that reads the scene as computer use.
-    f = engine.fuse(obs(0, app="Cursor", idle=120, controllers=0.97))
+    # They are for a game on the Mac, so beside any other app on an idle Mac they still mean nothing.
+    f = engine.fuse(obs(0, app="Cursor", idle=120, controllers=0.97, activity="other"))
+    assert f.rule == "camera" and max(f.scores, key=f.scores.get) == "other"
+    # The game itself frontmost and untouched for a minute is a pause in it, whatever the camera makes of it.
+    f = engine.fuse(obs(0, app="Steam", idle=120, controllers=0.97, activity="other"))
     assert f.scores == {"gaming": 1.0} and f.rule == "controllers"
+    # Without the controllers out, an idle game app is left to the camera.
+    assert engine.fuse(obs(0, app="Steam", idle=120, activity="other")).rule == "camera"
     # The iPad is something he is doing, so it still beats fresh input.
     assert engine.fuse(obs(0, app="Cursor", idle=1, tablet=0.9, controllers=0.97)).rule == "tablet"
 
