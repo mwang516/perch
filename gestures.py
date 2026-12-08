@@ -55,6 +55,39 @@ class GestureTrigger:
         return None
 
 
+class Reviver:
+    """Runs a recognizer that can fail and stay broken. MediaPipe's graph did exactly that 30 s into the first
+    live run ("Packet isn't the sole owner of the holder"), which killed the watcher thread with nothing to
+    show for it. A failed call drops that frame and builds a fresh recognizer. More than `limit` failures
+    inside `window_s` are passed on, so a recognizer that can never work doesn't spin for ever."""
+
+    def __init__(self, make, limit: int = 5, window_s: float = 60.0):
+        self._make, self.limit, self.window_s = make, limit, window_s
+        self._recognizer = make()
+        self._failed_at: list[float] = []
+        self.failures = 0
+
+    def recognize(self, image, now: float):
+        """The recognizer's result, or None when this call failed and a new recognizer took over."""
+        try:
+            return self._recognizer.recognize(image)
+        except Exception as e:
+            self.failures += 1
+            self._failed_at = [t for t in self._failed_at if now - t < self.window_s] + [now]
+            self.close()
+            if len(self._failed_at) > self.limit:
+                raise
+            print(f"gesture recognizer failed, starting a new one: {type(e).__name__}: {str(e).strip().splitlines()[0][:120]}")
+            self._recognizer = self._make()
+            return None
+
+    def close(self) -> None:
+        try:
+            self._recognizer.close()
+        except Exception:
+            pass  # a recognizer whose graph has failed can't close cleanly either
+
+
 def _media_key(key: int) -> None:
     import Quartz
     from AppKit import NSEvent
@@ -79,7 +112,11 @@ _mic_restore = 75
 def _mic_mute() -> None:
     """Toggles the Mac's input volume, so it works in every app (Discord, Meet, Zoom)."""
     global _mic_restore
-    level = int(_osascript("input volume of (get volume settings)"))
+    answer = _osascript("input volume of (get volume settings)")
+    if not answer.isdigit():
+        # "missing value": an iPhone used as the microphone (Continuity) is one such device.
+        raise RuntimeError("the Mac's current microphone has no input volume to turn down, so it can't be muted this way")
+    level = int(answer)
     if level > 0:
         _mic_restore = level
         _osascript("set volume input volume 0")
@@ -156,9 +193,9 @@ class GestureWatcher:
 
         import db
 
-        recognizer = vision.GestureRecognizer.create_from_options(
+        recognizer = Reviver(lambda: vision.GestureRecognizer.create_from_options(
             vision.GestureRecognizerOptions(base_options=BaseOptions(model_asset_path=str(MODEL_PATH)), num_hands=2)
-        )
+        ))
         trigger = GestureTrigger(config.GESTURE_HOLD_S, config.GESTURE_COOLDOWN_S, config.GESTURE_MIN_SCORE)
         last_time, shown = 0.0, None
         while self._running:
@@ -168,7 +205,14 @@ class GestureWatcher:
                 continue
             last_time = frame_time
             rgb = cv2.cvtColor(crop(frame), cv2.COLOR_BGR2RGB)
-            result = recognizer.recognize(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb))
+            try:
+                result = recognizer.recognize(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb), time.monotonic())
+            except Exception as e:
+                print(f"gestures off until Perch restarts: the recognizer keeps failing ({type(e).__name__})")
+                self._running = False
+                return
+            if result is None:
+                continue
             # The most confident mapped gesture across the hands in view.
             best, score = None, 0.0
             for hand in result.gestures:

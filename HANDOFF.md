@@ -31,7 +31,7 @@ Goal: a genuinely useful personal tool **and a resume project**. Resume strength
 | 5. Mode engine and replay harness | Built and unit-tested. One rule added from the first labels (camera override, §8.1 4b). **Smoothing is untuned.** | `engine.py`, `replay.py`, `tests/` |
 | 6. Sessions and lifecycle | Camera-tied sessions, clean shutdown, timed pause, notifications when nothing is being recorded. | `lifecycle.py`, `desk.py` |
 | 7. Dashboard: day timeline, totals, trends over 7/30/90 days and a live view | Built. | `api.py`, `dashboard/` |
-| 8. Gestures | Built, **switched off, recognition untested** against the real camera. | `gestures.py` |
+| 8. Gestures | Built and **switched on in `settings.toml` since 2026-12-07; no gesture has fired yet** (see below). | `gestures.py` |
 | 9. Evaluation: labeling UI, accuracy page | Built. 96 real labels so far (target 300), all from 2026-11-14. | `api.py`, `dashboard/src/Label.tsx`, `Accuracy.tsx` |
 | 10. Menu bar app, start at login | Installed and running since 2026-11-14; camera permission works under `Perch.app`. | `menubar.py`, `alwayson/` |
 
@@ -61,6 +61,7 @@ Goal: a genuinely useful personal tool **and a resume project**. Resume strength
 - **Accuracy is scored three ways** (`replay.score_labels`): the final smoothed mode, each frame's own verdict before smoothing, and the camera alone; each by frame and by time (a frame weighs half the gap to each neighbour, gaps capped at 60 s). Misses are split into "slow to react" and "misread". Reaction time is label-free: from the first frame that disagreed with the mode to the switch.
 - **Finished days are cached** in the API process by (database, day, thresholds), so the 90-day Trends view replays only days it hasn't seen.
 
+- **Gestures, first live run (2026-12-07, side view over Continuity Camera):** switched on in `settings.toml`, mapped `Thumb_Up` to play/pause and `Pointing_Up` to `mic_mute`. No gesture has fired yet, and none was knowingly attempted. What is known: MediaPipe finds at least one hand in 84% of saved frames at this angle; over 10 minutes of typing it called one hand of 115 a raised finger, at 0.52 (cutoff 0.6), so no false trigger. MediaPipe's recognizer fails now and then inside its own graph ("Packet isn't the sole owner of the holder", twice in about 10 minutes live, never in 2,300 offline calls) and is unusable afterwards; the first time it killed the watcher thread silently. `gestures.Reviver` now replaces a failed recognizer and gives up only after more than five failures in a minute; the cause is not understood. **`mic_mute` cannot work while an iPhone is the Mac's microphone:** macOS reports no input volume for it (`missing value`), so there is nothing to turn down, and the action now says so. Cmd+Shift+M is Discord's in-app mute, not a global one; the `keystroke` action sends it to whatever app is frontmost. Options: use the built-in microphone, or set a global keybind in Discord and check it accepts a scripted keystroke. Play/pause posts a media key, which may need Accessibility access for Perch; untested.
 - **Jev questions:** five, not four (`controllers_out` added). Handheld Switch play was added to the `gaming` criterion on 2026-11-14, before collection started; that wording is untested. The final wording is in `questions.py`, not §6.
 - **Jev client:** retries stay off, except that a dropped connection gets one instant retry. Timeouts and 429s fail the observation. Request timeout 3 s. After a failed observation the sampler sends one fresh frame about 2.5 s later (trigger `retry`). Any other exception from the call is logged as a failed observation.
 - **Failed Jev calls are not `unknown`.** With recent Mac input the frame falls back to the app signal; otherwise it is skipped. The mode becomes `unknown` only after 90 s without usable evidence.
@@ -105,7 +106,7 @@ alwayson/restart.sh                               # restart the menu bar app aft
 3. Label a few hundred frames on the Label page, picked at random.
 4. Read the Accuracy page. If `person_present` or `gaming` is weak at this angle, reword the questions and re-check.
 5. Tune the engine thresholds with the panel on the Day and Accuracy pages (smoothing first: see the lag/misread split), then put the values under `[engine]` in `settings.toml`.
-6. Try gestures in print-only mode, then set `gestures_enabled = true` in `settings.toml`.
+6. Gestures are on: hold a thumbs up with music playing and check the log for `gesture Thumb_Up -> play_pause`. Then settle how the mic gets muted (see §2).
 7. For release to other people: make the Jev questions configurable per desk, and decide where the database and settings live outside the repo.
 8. Fill the README numbers, then the webcam, printed mount and bird cover (§12).
 

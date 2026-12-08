@@ -7,7 +7,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import config
 import gestures
-from gestures import GestureTrigger
+from gestures import GestureTrigger, Reviver
 
 
 def fires(trigger, frames):
@@ -47,3 +47,53 @@ def test_config_mapping_is_valid(monkeypatch):
     monkeypatch.setattr(config, "GESTURE_ACTIONS", {"Victory": "launch_rocket"})
     with pytest.raises(ValueError):
         gestures.validate()
+
+
+class FlakyRecognizer:
+    """Fails on the calls numbered in `bad` (counted across every instance), and stays broken once it has."""
+    calls, made = 0, 0
+
+    def __init__(self, bad):
+        self.bad, self.broken = bad, False
+        FlakyRecognizer.made += 1
+
+    def recognize(self, image):
+        FlakyRecognizer.calls += 1
+        if self.broken or FlakyRecognizer.calls in self.bad:
+            self.broken = True
+            raise RuntimeError("CalculatorGraph::Run() failed:\nPacket isn't the sole owner of the holder.")
+        return image
+
+    def close(self):
+        if self.broken:
+            raise RuntimeError("can't close a failed graph")
+
+
+@pytest.fixture
+def flaky():
+    FlakyRecognizer.calls, FlakyRecognizer.made = 0, 0
+    return FlakyRecognizer
+
+
+def test_a_failed_recognizer_is_replaced_and_the_watcher_carries_on(flaky):
+    r = Reviver(lambda: flaky({3}))
+    assert [r.recognize(i, float(i)) for i in range(1, 6)] == [1, 2, None, 4, 5]
+    assert flaky.made == 2 and r.failures == 1
+
+
+def test_a_recognizer_that_keeps_failing_is_given_up_on(flaky):
+    r = Reviver(lambda: flaky(set(range(1, 100))), limit=3, window_s=60.0)
+    assert [r.recognize(i, float(i)) for i in range(3)] == [None, None, None]
+    with pytest.raises(RuntimeError):
+        r.recognize(3, 3.0)
+
+
+def test_occasional_failures_never_add_up_to_giving_up(flaky):
+    r = Reviver(lambda: flaky(set(range(1, 100))), limit=3, window_s=60.0)
+    assert [r.recognize(i, i * 30.0) for i in range(20)] == [None] * 20
+
+
+def test_mic_mute_explains_a_microphone_with_no_volume(monkeypatch):
+    monkeypatch.setattr(gestures, "_osascript", lambda script: "missing value")
+    with pytest.raises(RuntimeError, match="no input volume"):
+        gestures._mic_mute()
