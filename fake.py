@@ -34,6 +34,12 @@ class Act:
     controllers: bool = False
 
 
+def game_app(preferred: str) -> str:
+    """A frontmost app that counts as a game under the loaded settings, so the synthetic games are ones the
+    engine can recognise whoever's settings are in use."""
+    return preferred if preferred in config.GAME_APPS or not config.GAME_APPS else sorted(config.GAME_APPS)[0]
+
+
 ACTS = {
     "coding": Act("computer", "computer", (20, 90), (("Cursor", None), ("Cursor", None), ("Cursor", None), ("Terminal", None),
               (CHROME, "github.com"), (CHROME, "leetcode.com"), (CHROME, "stackoverflow.com")), 1.5, 4),
@@ -43,8 +49,9 @@ ACTS = {
     "video": Act("computer", "computer", (10, 40), ((CHROME, "youtube.com"),), 0.05, 240, 3.0),
     # iPad rhythm game: the Mac sits idle with whatever was frontmost.
     "ipad": Act("gaming", "gaming", (15, 45), motion_per_min=4.0, tablet=True),
-    "osu": Act("gaming", "computer", (10, 30), (("osu!", None),), 0.0, 1, 2.0),
-    "controller": Act("gaming", "gaming", (10, 30), (("VMware Fusion", None),), 0.0, 2, 2.0, controllers=True),
+    "osu": Act("gaming", "computer", (10, 30), ((game_app("osu!"), None),), 0.0, 1, 2.0),
+    # Controllers plugged into the Mac: its own input and a game app frontmost. The camera also sees them out.
+    "controller": Act("gaming", "gaming", (10, 30), ((game_app("VMware Fusion"), None),), 0.0, 2, 2.0, controllers=True),
     "other": Act("other", "other", (3, 15), motion_per_min=1.0),
     "away": Act("away", "nobody", (2, 25), motion_per_min=0.1, person=False),
     "bend": Act(None, "nobody", (0.15, 0.35), motion_per_min=0.0, person=False),

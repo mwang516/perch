@@ -111,11 +111,9 @@ def fuse(obs: dict, p: Params = Params()) -> Fused:
     # away_confirm_s before switching, so a few seconds out of view (bending down, a stray miss) don't count.
     if n["person_present"] < p.person_cutoff:
         return Fused({"away": 1.0}, None, "away")
-    # Tablet or controller gaming overrides the Mac: Chrome or Cursor may sit frontmost on an idle Mac.
+    # Tablet gaming overrides the Mac: Chrome or Cursor may sit frontmost while he taps on the iPad.
     if n["tablet_gaming"] >= p.tablet_cutoff:
         return Fused({"gaming": 1.0}, None, "tablet")
-    if n["controllers_out"] >= p.controllers_cutoff:
-        return Fused({"gaming": 1.0}, None, "controllers")
     # A confident camera beats input that isn't fresh: one mouse nudge shouldn't hide a phone in both hands
     # for the next minute. Input within recent_input_s still wins.
     a = obs["activity"]
@@ -125,7 +123,12 @@ def fuse(obs: dict, p: Params = Params()) -> Fused:
         mode = os_mode(obs)
         return Fused({mode: 1.0}, is_coding(obs) if mode == "computer" else None, "os")
 
-    # Idle Mac, someone in the chair: the camera decides. "nobody" can't mean away here, so it counts as other.
+    # Idle Mac, someone in the chair: the camera decides. Controllers on the desk are a thing that is there,
+    # not a thing he is doing, so they are a hint and not proof: they count only here, once the Mac has no
+    # opinion. A game played with them on the Mac has a game app frontmost and is caught above.
+    if n["controllers_out"] >= p.controllers_cutoff:
+        return Fused({"gaming": 1.0}, None, "controllers")
+    # "nobody" can't mean away here, so it counts as other.
     scores = {"computer": a["computer"], "gaming": a["gaming"], "other": a["other"] + a["nobody"]}
     return Fused(scores, None, "camera")
 

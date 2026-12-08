@@ -48,7 +48,8 @@ class Sampler:
 
         slow = config.BUDGET_SLOW_FACTOR if budget == "slow" else 1
         fast_s = config.FAST_INTERVAL_S * slow
-        heartbeat_s = (config.AWAY_HEARTBEAT_S if away else config.HEARTBEAT_S) * slow
+        # Slowing near the cap never waits longer than being past it (45 s away x 3 would outlast reset_gap_s).
+        heartbeat_s = min((config.AWAY_HEARTBEAT_S if away else config.HEARTBEAT_S) * slow, config.OVER_BUDGET_HEARTBEAT_S)
         since = now - self._last_send
         if budget == "over":
             trigger = "heartbeat" if since >= config.OVER_BUDGET_HEARTBEAT_S else None

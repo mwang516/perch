@@ -56,9 +56,11 @@ def load(conn: sqlite3.Connection, start_iso: str | None = None, end_iso: str | 
 
 
 def replay_session(session: dict, p: Params = Params(), trace: list | None = None, backdate: bool = True) -> list[dict]:
-    """Mode segments for one session: {session_id, mode, coding, start, end, gap}.
+    """Mode segments for one session: {session_id, mode, coding, start, end}.
 
-    A gap between observations longer than reset_gap_s (lid closed, sleep) becomes an away segment.
+    A gap between observations longer than reset_gap_s (the Mac asleep, the agent hung) is left out: nothing
+    was observed, so that time is untracked, like time outside a session. It is never away. Walking away
+    doesn't make a gap, because the camera keeps sending a frame every AWAY_HEARTBEAT_S and sees the chair.
     A session with no clean end (crash) stops at its last observation.
 
     The engine is causal: it switches some 20 to 30 s after the evidence changes, once it is sure. Read back
@@ -73,19 +75,15 @@ def replay_session(session: dict, p: Params = Params(), trace: list | None = Non
 
     def cut(at: float) -> None:
         """Ends the record at `at`, dropping anything that had started later (a coding split inside a run)."""
-        while segments and segments[-1]["start"] >= at and not segments[-1]["gap"]:
+        while segments and segments[-1]["start"] >= at:
             segments.pop()
         if segments and (segments[-1]["end"] is None or segments[-1]["end"] > at):
             segments[-1]["end"] = at
 
-    def gap(start: float, end: float) -> None:
-        cut(start)
-        segments.append({"session_id": sid, "mode": "away", "coding": False, "start": start, "end": end, "gap": True})
-
     state, prev_t = State(), session["start"]
     for obs in session["observations"]:
         if obs["t"] - prev_t > p.reset_gap_s:
-            gap(prev_t, obs["t"])
+            cut(prev_t)  # the record stops at the last frame before the gap and starts afresh after it
             state, floor = State(), len(rows)
         before = state.mode
         state, events = engine.step(state, obs, p)
@@ -106,14 +104,14 @@ def replay_session(session: dict, p: Params = Params(), trace: list | None = Non
                     at = rows[first]["t"]
                 floor = len(rows) - 1
             cut(at)
-            segments.append({"session_id": sid, "mode": e["mode"], "coding": e["coding"], "start": at, "end": None, "gap": False})
+            segments.append({"session_id": sid, "mode": e["mode"], "coding": e["coding"], "start": at, "end": None})
         prev_t = obs["t"]
 
     if trace is not None:
         trace.extend(rows)
     end = session["end"]
     if end is not None and end - prev_t > p.reset_gap_s:
-        gap(prev_t, end)
+        cut(prev_t)
     elif segments and segments[-1]["end"] is None:
         segments[-1]["end"] = prev_t if end is None else end
     return [s for s in segments if s["end"] is not None and s["end"] > s["start"]]
@@ -139,8 +137,8 @@ def totals(segments: list[dict], start: float | None = None, end: float | None =
 def focus_summary(conn: sqlite3.Connection, focus: sqlite3.Row | dict, p: Params = Params(),
                   now: float | None = None) -> dict:
     """What a focus session looked like, re-derived from the observations: seconds per mode inside it, and
-    "unwatched" for the part with no tracking (camera gone, paused). A session still running, or cut short by
-    a crash, runs to `now` or to its last observation."""
+    "unwatched" for the part with no tracking (camera gone, paused, the Mac asleep). A session still running,
+    or cut short by a crash, runs to `now` or to its last observation."""
     start = to_epoch(focus["started_at"])
     if focus["ended_at"]:
         end = to_epoch(focus["ended_at"])

@@ -159,8 +159,7 @@ button:disabled {
 .mode-away {
   background: var(--away);
 }
-.mode-unknown,
-.mode-away.gap {
+.mode-unknown {
   background: repeating-linear-gradient(135deg, var(--unknown-a) 0 3px, var(--unknown-b) 3px 6px);
 }
 .coding {

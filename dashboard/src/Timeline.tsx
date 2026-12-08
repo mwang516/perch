@@ -30,7 +30,6 @@ function merge<T extends { start: number; end: number }>(items: T[], same: (a: T
 
 function describe(seg: Segment | undefined): string {
   if (!seg) return "Not tracked";
-  if (seg.gap) return "Away (no observations)";
   return seg.coding ? "Computer, coding" : MODE_LABEL[seg.mode];
 }
 
@@ -40,7 +39,7 @@ export function Timeline({ day, focus = [] }: { day: Day; focus?: FocusSession[]
   const [hover, setHover] = useState<{ x: number; t: number; width: number } | null>(null);
 
   const pct = (t: number) => ((t - lo) / (hi - lo)) * 100;
-  const modes = useMemo(() => merge(day.segments, (a, b) => a.mode === b.mode && a.gap === b.gap), [day]);
+  const modes = useMemo(() => merge(day.segments, (a, b) => a.mode === b.mode), [day]);
   const coding = useMemo(() => merge(day.segments.filter((s) => s.coding), () => true), [day]);
   const hours = Math.round((hi - lo) / HOUR);
   const step = hours > 16 ? 3 : hours > 8 ? 2 : 1;
@@ -64,7 +63,7 @@ export function Timeline({ day, focus = [] }: { day: Day; focus?: FocusSession[]
         {modes.map((s) => (
           <div
             key={s.start}
-            className={`seg mode-${s.mode}${s.gap ? " gap" : ""}`}
+            className={`seg mode-${s.mode}`}
             style={{ left: `${pct(s.start)}%`, width: `${pct(s.end) - pct(s.start)}%` }}
           />
         ))}
@@ -100,7 +99,7 @@ export function Timeline({ day, focus = [] }: { day: Day; focus?: FocusSession[]
             style={hover.x > hover.width / 2 ? { right: hover.width - hover.x + 12 } : { left: hover.x + 12 }}
           >
             <div className="tooltip-title">
-              {hovered && <span className={`swatch mode-${hovered.mode}${hovered.gap ? " gap" : ""}`} />}
+              {hovered && <span className={`swatch mode-${hovered.mode}`} />}
               {describe(hovered)}
             </div>
             <div className="tooltip-sub">

@@ -20,7 +20,7 @@ Goal: a genuinely useful personal tool **and a resume project**. Resume strength
 
 ## 2. Status and immediate next steps
 
-**Last updated:** 2026-11-25.
+**Last updated:** 2026-12-07.
 
 **Built:**
 
@@ -52,7 +52,7 @@ Goal: a genuinely useful personal tool **and a resume project**. Resume strength
 - **Settings:** `config.py` holds generic defaults only. Everything personal (camera name, game and coding apps, gesture mapping and keystroke, engine thresholds under `[engine]`) lives in `settings.toml`, which is gitignored; `settings.example.toml` is the committed template. Bad or unknown keys are reported and skipped. `PERCH_SETTINGS` points at another file; tests set it to an empty one. `python check.py` reports what is missing. **Still personal and in the code:** the Jev questions in `questions.py` describe this desk's own gear (purple controllers, pen tablet, Switch), so another user needs their own wording.
 - **Focus sessions** (`lifecycle.Focus`): started from the menu for 25/50/90 min or until stopped. Each frame's own verdict (not the smoothed mode) drives drift: off the computer (other, gaming) for 90 s, or an empty chair for 5 min, gets a notification with a sound, repeated every 3 min. No nudges without fresh frames. Only start, plan, end and nudges are stored (`focus_sessions`, `focus_nudges`); how a session went is re-derived (`replay.focus_summary`) and shown on the Day page with nudges on the timeline. Pausing ends a focus session.
 - **Empty chair = away, a hard rule** (Matthew, 2026-11-28: if the camera can't see him, he's away). The camera saying nobody is in the chair beats any Mac input; the mode switches once the chair has stayed empty for `away_confirm_s` (20 s, so bending down isn't away), backdated to the first empty frame. Input ends away only on a frame that sees him (or a failed call). Labels: 82.0% → 83.1%. The cost: if the camera is misaimed, typing time is logged as away.
-- **Framing check** (engine `watch_framing` / `is_blind`): among the last 20 frames taken within 5 s of input, if 6+ exist and half or more call the chair empty, the camera is misaimed. It no longer changes the mode (see above); it only drives the "Can't see you" notice and menu bar text, and the sampler drops to one frame per 2 min. Separates cleanly on real data (0–8% vs 97–100%).
+- **Framing check** (engine `watch_framing` / `is_blind`): among the last 20 frames taken within 5 s of input, if 6+ exist and half or more call the chair empty, the camera is misaimed. It no longer changes the mode (see above); it only drives the "Can't see you" notice and menu bar text, and the sampler drops to one frame per 90 s. Separates cleanly on real data (0–8% vs 97–100%).
 - **Darkness:** a frame mean below 25/255 for 10 s means too dark: nothing is sent or saved, and the session ends as `dark` after 120 s, with no reminders (Matthew, 2026-11-25: too dark means don't record). The menu bar shows a moon. Usable frames so far were all 56 or brighter.
 - **Camera setups:** each session records `setup` (`camera_setup`, else `camera_name`); the Accuracy page can filter by it. Sessions before 2026-11-25 have none. `camera_size` asks the camera for a frame size; thumbnails keep the frame's aspect ratio.
 - **Reminders** stop after the first plus two repeats per stretch of a problem (`ALERT_MAX_REPEATS`): hourly notices for a week while Perch wasn't wanted were noise.
@@ -65,10 +65,10 @@ Goal: a genuinely useful personal tool **and a resume project**. Resume strength
 - **Jev client:** retries stay off, except that a dropped connection gets one instant retry. Timeouts and 429s fail the observation. Request timeout 3 s. After a failed observation the sampler sends one fresh frame about 2.5 s later (trigger `retry`). Any other exception from the call is logged as a failed observation.
 - **Failed Jev calls are not `unknown`.** With recent Mac input the frame falls back to the app signal; otherwise it is skipped. The mode becomes `unknown` only after 90 s without usable evidence.
 - **Smoothing constant is 30 s, not 20 s.**
-- **`controllers_out` ≥ 0.5 means gaming**, overriding the Mac like `tablet_gaming`. Both cutoffs are 0.5.
-- **Modes are derived at read time, not stored.** There is no `modes` table. The API replays observations through the engine, so a threshold change re-derives every past day. In-session gaps over 120 s become away segments in `replay.py`. The agent also runs the engine live, but only to pace the sampler and label the console line.
+- **`controllers_out` ≥ 0.5 means gaming only once the Mac has been idle 60 s** (`active_input_s`). Until 2026-12-07 it overrode the Mac like `tablet_gaming`, so coding with the controllers left on the desk was logged as gaming. They are a thing on the desk, not a thing he is doing: with Mac input in the last minute the frontmost app decides, and a game played with them on the Mac is caught by its game app. The cost is up to a minute at the start of a controller session on an idle Mac. `tablet_gaming` still beats fresh input. Both cutoffs are 0.5. No real frame has hit this rule yet.
+- **Modes are derived at read time, not stored.** There is no `modes` table. The API replays observations through the engine, so a threshold change re-derives every past day. An in-session gap over 120 s (`reset_gap_s`) is **untracked, not away** (changed 2026-12-07; §11 and §17 say away): `replay.py` leaves it out of the segments and the totals, the timeline shows it blank, and a focus session counts it as not seen. Walking away never makes such a gap, since the camera keeps sending a frame every 45 s and sees the empty chair, so a silence that long means nothing was watching (the Mac asleep, the agent hung). The agent also runs the engine live, but only to pace the sampler and label the console line.
 - **Sessions:** a session opens when the camera first delivers frames. The camera gone for over 120 s of awake time ends it (`camera_lost`), timed at the moment the camera was last live. Ctrl+C, closing the terminal and SIGTERM end it as `quit`; pausing from the menu bar ends it as `paused`; an unexpected error as `error`. Only a hard kill leaves a session open (a crash).
-- **Sampler:** the 30 s fast window closes early once two frames in a row agree with the live mode (`FAST_SETTLE_FRAMES`); a frame that disagrees keeps it open. Added 2026-11-17 because 58% of the first 2,010 frames were fast-window frames re-confirming an unchanged scene; untested on a live camera. Motion scores do not separate real changes from typing (medians 12.0 vs 10.5), so raising `MOTION_THRESHOLD` would drop both alike. The heartbeat is 45 s while the live mode is away. App switches send at most one frame per 2.5 s. A daily token cap exists but is off (`DAILY_TOKEN_BUDGET = None`); when set, sampling slows at 80% and drops to a 120 s heartbeat past it.
+- **Sampler:** the 30 s fast window closes early once two frames in a row agree with the live mode (`FAST_SETTLE_FRAMES`); a frame that disagrees keeps it open. Added 2026-11-17 because 58% of the first 2,010 frames were fast-window frames re-confirming an unchanged scene; untested on a live camera. Motion scores do not separate real changes from typing (medians 12.0 vs 10.5), so raising `MOTION_THRESHOLD` would drop both alike. The heartbeat is 45 s while the live mode is away, and 90 s while the camera is blind or the token cap is passed. No heartbeat may reach `reset_gap_s` (120 s), or replay would read ordinary sampling as a gap; both slow heartbeats were 120 s until 2026-12-07, and slowing near the cap is now capped at 90 s too. App switches send at most one frame per 2.5 s. A daily token cap exists but is off (`DAILY_TOKEN_BUDGET = None`); when set, sampling slows at 80% and drops to a 90 s heartbeat past it.
 - **Thumbnails** are kept 30 days unless labeled.
 - **No monitor mask** in the sampler (a marked experiment in `config.py`).
 - **Camera permission** is requested from the main thread (`camera.request_access`), because OpenCV cannot prompt from the capture thread.
@@ -329,7 +329,7 @@ All numbers are starting points, to be tuned by replaying logs.
 **One rule: a session = the app running AND the designated webcam connected.**
 
 - Write `session_start` when the app starts with the camera present (or the camera is plugged in), and `session_end` on quit, camera unplug, or menu bar "Off".
-- **A gap between rows within a session → shown as `away`**, however long. This covers lid closed, power-button sleep, and walking away.
+- **A gap between rows within a session → untracked** (was `away` until 2026-12-07; see §2). This covers lid closed and power-button sleep. Walking away is seen by the camera and is not a gap.
 - **Time outside a session → untracked** (quit, unplugged, off).
 - **Crash** (no clean `session_end`) → untracked after the last row.
 - Gap filling happens **in the dashboard at read time**, not in the agent.
@@ -398,7 +398,7 @@ Rules:
 
 ## 14. Dashboard (TS/React, localhost)
 
-- **Prototype (built):** a timeline of the day; daily totals per mode; computer time split by the coding tag; untracked gaps shown blank and in-session gaps as away.
+- **Prototype (built):** a timeline of the day; daily totals per mode; computer time split by the coding tag; untracked time shown blank, in-session gaps included.
 - **Later:**
   - an accuracy page against hand labels: confusion matrix, calibration curve, camera-only vs. fused comparison;
   - a labeling UI (show a thumbnail, click the true mode);
@@ -443,7 +443,7 @@ Rules:
 | iPad partly hidden by Matthew's body | Mount angle; reference photos showing the partial view; Mac idle plus person present as a hint |
 | Bending down or leaning out of frame | Slow away entry (60–90 s) and an idle requirement |
 | Returning without touching the Mac (iPad) | Camera-based away exit |
-| Lid closed or sleep | Session gap → away; reset on resume |
+| Lid closed or sleep | Session gap → untracked; reset on resume |
 | Webcam missing (at work or school) | Dormant, no logs, no crash |
 | Forgot to start the app (dev phase) | Accepted; logs untrustworthy for that period |
 | Camera bumped or covered | `camera_ok` question → `unknown`; recalibrate the mask |

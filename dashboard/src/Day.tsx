@@ -24,7 +24,7 @@ function Legend() {
       {MODES.map((m) => (
         <span key={m}>
           <span className={`swatch mode-${m}`} />
-          {m === "unknown" ? "Unknown or no observations" : MODE_LABEL[m]}
+          {MODE_LABEL[m]}
         </span>
       ))}
       <span>
@@ -35,6 +35,7 @@ function Legend() {
         <span className="swatch focus-key" />
         Focus session (thin band), with nudges marked
       </span>
+      <span>Blank: not tracked (Perch off or paused, no camera, or the Mac asleep)</span>
     </div>
   );
 }
@@ -95,7 +96,7 @@ function FocusCard({ sessions }: { sessions: FocusSession[] }) {
       </table>
       <p className="hint">
         "Off it" is time in the chair doing something else (phone, eating, gaming). "Not seen" is time with no
-        camera, or a camera that couldn't see the chair. Focus sessions are started from the menu bar.
+        camera, the Mac asleep, or a camera that couldn't see the chair. Focus sessions are started from the menu bar.
       </p>
     </section>
   );
@@ -224,7 +225,6 @@ export function DayPage({ query, initialDate }: { query: string; initialDate?: s
                       <td>
                         {MODE_LABEL[s.mode]}
                         {s.coding && ", coding"}
-                        {s.gap && " (no observations)"}
                       </td>
                       <td className="num">{duration(s.end - s.start)}</td>
                     </tr>

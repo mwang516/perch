@@ -7,10 +7,10 @@ const HELP: Record<string, string> = {
   active_input_s: "Frontmost app is trusted with input this recent, seconds",
   person_cutoff: "person_present below this means an empty seat",
   tablet_cutoff: "tablet_gaming at or above this means gaming",
-  controllers_cutoff: "controllers_out at or above this means gaming",
+  controllers_cutoff: "controllers_out at or above this means gaming, once the Mac is idle",
   camera_cutoff: "camera_ok below this means unknown",
   camera_override: "Camera this sure of other or nobody beats older input (above 1 = off)",
-  reset_gap_s: "A longer gap between observations becomes away, seconds",
+  reset_gap_s: "A longer gap between observations is left untracked, seconds",
   stale_s: "Seconds without usable evidence before unknown",
 };
 

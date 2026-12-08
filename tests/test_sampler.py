@@ -9,6 +9,7 @@ np = pytest.importorskip("numpy")
 pytest.importorskip("cv2")
 
 import config
+from engine import Params
 from sampler import Sampler
 
 FRAME = np.zeros((360, 640, 3), np.uint8)
@@ -50,7 +51,7 @@ def test_over_budget_sends_only_slow_heartbeats():
     s = Sampler()
     apps = ["Cursor", "Chrome"]
     sent = [hit[0] for i in range(601) if (hit := s.check(FRAME, i * 0.5, apps[i // 50 % 2], 1.0, False, budget="over"))]
-    assert sent == ["heartbeat", "heartbeat", "heartbeat"]
+    assert sent == ["heartbeat"] * (int(300 // config.OVER_BUDGET_HEARTBEAT_S) + 1)
 
 
 def test_near_budget_slows_the_heartbeat():
@@ -108,4 +109,15 @@ def test_one_disagreeing_frame_restarts_the_count():
 def test_a_blind_camera_only_sends_slow_heartbeats():
     s = Sampler()
     sent = [t for i in range(601) if s.check(moving(i), t := i * 0.5, "Cursor", 1.0, False, blind=True)]
-    assert sent == [0.0, config.BLIND_HEARTBEAT_S, 2 * config.BLIND_HEARTBEAT_S]
+    assert sent == [k * config.BLIND_HEARTBEAT_S for k in range(int(300 // config.BLIND_HEARTBEAT_S) + 1)]
+
+
+def test_no_heartbeat_is_slow_enough_to_look_like_a_gap():
+    # Replay leaves a silence longer than reset_gap_s untracked (the Mac asleep). The sampler must never
+    # make one by itself: away, blind, near the token cap and past it all stay well inside it.
+    limit = Params().reset_gap_s - 2 * config.JEV_TIMEOUT_S
+    for kwargs in ({}, {"away": True}, {"blind": True}, {"budget": "over"}, {"budget": "slow"},
+                   {"away": True, "budget": "slow"}):
+        s = Sampler()
+        sent = [t for i in range(1201) if s.check(FRAME, t := i * 0.5, "Cursor", 300.0, False, **kwargs)]
+        assert len(sent) > 2 and max(b - a for a, b in zip(sent, sent[1:])) < limit, kwargs

@@ -53,14 +53,16 @@ APP_CHANGE_MIN_S = 2.5
 AWAY_HEARTBEAT_S = 45
 # While the camera can't see the chair (engine framing check), frames say nothing: send one this often,
 # only to notice when it can see again, and ignore motion.
-BLIND_HEARTBEAT_S = 120
+# No heartbeat may reach the engine's reset_gap_s (120 s): a longer silence reads as the Mac asleep and
+# that time goes untracked.
+BLIND_HEARTBEAT_S = 90
 
 # Optional daily cap on Jev input tokens (local day); None means no cap. 48_000_000 is about $2.
 # Past BUDGET_SLOW_AT of the cap the sampler slows down; past the cap it sends heartbeats only.
 DAILY_TOKEN_BUDGET = None
 BUDGET_SLOW_AT = 0.8
 BUDGET_SLOW_FACTOR = 3  # fast interval and heartbeat are multiplied by this when slowing
-OVER_BUDGET_HEARTBEAT_S = 120
+OVER_BUDGET_HEARTBEAT_S = 90  # also the longest any heartbeat gets while slowing
 
 # A normal answer takes ~150 ms. A hung request blocks every other send, so give up early.
 JEV_TIMEOUT_S = 3

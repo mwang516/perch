@@ -15,7 +15,6 @@ export interface Segment {
   coding: boolean;
   start: number; // epoch seconds
   end: number;
-  gap: boolean; // away inferred from a hole in the observations (lid closed, asleep)
 }
 
 export type Totals = Record<Mode | "coding" | "tracked" | "at_desk", number>; // seconds

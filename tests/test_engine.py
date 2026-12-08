@@ -49,6 +49,18 @@ def test_tablet_gaming_overrides_a_frontmost_app():
     assert f.scores == {"gaming": 1.0} and f.rule == "tablet"
 
 
+def test_controllers_on_the_desk_are_a_hint_not_proof():
+    # Left out while he codes: the Mac's own input wins, fresh or up to a minute old.
+    for idle in (1, 30):
+        f = engine.fuse(obs(0, app="Cursor", idle=idle, controllers=0.97))
+        assert f.scores == {"computer": 1.0} and f.coding is True and f.rule == "os"
+    # Once the Mac is idle they decide, over a camera that reads the scene as computer use.
+    f = engine.fuse(obs(0, app="Cursor", idle=120, controllers=0.97))
+    assert f.scores == {"gaming": 1.0} and f.rule == "controllers"
+    # The iPad is something he is doing, so it still beats fresh input.
+    assert engine.fuse(obs(0, app="Cursor", idle=1, tablet=0.9, controllers=0.97)).rule == "tablet"
+
+
 def test_an_empty_chair_is_away_whatever_the_mac_says():
     assert engine.fuse(obs(0, person=0.02, idle=120, activity="nobody")).scores == {"away": 1.0}
     assert engine.fuse(obs(0, person=0.02, idle=1, activity="nobody")).scores == {"away": 1.0}
@@ -160,12 +172,29 @@ def session(observations, start=0.0, end=None):
     return {"id": 1, "start": start, "end": end, "end_reason": "quit" if end else None, "observations": observations}
 
 
-def test_gap_inside_a_session_is_away():
+def test_gap_inside_a_session_is_untracked():
+    # Nothing observed for 49 minutes (the Mac asleep): that time is in no segment and no total.
     frames = [obs(t) for t in range(0, 100, 25)] + [obs(t) for t in range(3000, 3100, 25)]
     segs = replay.replay_session(session(frames, end=3100.0))
-    assert [(s["mode"], s["gap"]) for s in segs] == [("computer", False), ("away", True), ("computer", False)]
-    assert segs[1]["start"] == 75 and segs[1]["end"] == 3000
-    assert all(a["end"] == b["start"] for a, b in zip(segs, segs[1:]))
+    assert [(s["mode"], s["start"], s["end"]) for s in segs] == [("computer", 0, 75), ("computer", 3000, 3100)]
+    totals = replay.totals(segs)
+    assert totals["away"] == 0 and totals["computer"] == 175
+
+
+def test_silence_at_either_end_of_a_session_is_untracked():
+    frames = [obs(t) for t in range(1000, 1100, 25)]
+    segs = replay.replay_session(session(frames, start=0.0, end=5000.0))
+    assert [(s["mode"], s["start"], s["end"]) for s in segs] == [("computer", 1000, 1075)]
+
+
+def test_a_gap_does_not_swallow_the_switch_before_it():
+    # He leaves, the chair is seen empty for a minute, then the Mac sleeps: the away that was seen stays.
+    frames = ([obs(t) for t in range(0, 100, 25)]
+              + [obs(t, person=0.02, idle=300, activity="nobody") for t in range(100, 180, 25)]
+              + [obs(t) for t in range(3000, 3100, 25)])
+    segs = replay.replay_session(session(frames, end=3100.0))
+    assert [(s["mode"], s["start"], s["end"]) for s in segs] == [
+        ("computer", 0, 100), ("away", 100, 175), ("computer", 3000, 3100)]
 
 
 def test_crashed_session_stops_at_last_observation():
